@@ -126,6 +126,7 @@ export function DropdownPortal({
 
   return createPortal(
     <div 
+      data-dropdown-portal=""
       style={{
         position: 'fixed',
         ...(coords.top !== 'auto' ? { top: coords.top } : {}),

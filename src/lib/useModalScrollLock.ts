@@ -1,13 +1,129 @@
 import { useEffect, RefObject } from 'react';
 
+interface LockEntry {
+  id: symbol;
+  scrollContainerRef?: RefObject<HTMLElement | null>;
+}
+
+const activeLockStack: LockEntry[] = [];
+let lastTouchY = 0;
+let listenersAttached = false;
+
+function findScrollableElement(
+  target: EventTarget | null,
+  root: HTMLElement | null | undefined
+): HTMLElement | null {
+  if (!(target instanceof Node)) return null;
+
+  const targetEl =
+    target instanceof HTMLElement ? target : target.parentElement;
+  if (!targetEl) return null;
+
+  // Разрешаем прокрутку внутри порталов выпадающих списков и календарей, открытых поверх модалки
+  const portalRoot = targetEl.closest(
+    '[data-dropdown-portal], #datepicker-portal-container, [role="listbox"]'
+  ) as HTMLElement | null;
+
+  const boundary =
+    portalRoot || (root && root.contains(targetEl) ? root : null);
+  if (!boundary) return null;
+
+  let el: HTMLElement | null = targetEl;
+  while (el && el !== boundary.parentElement) {
+    if (el.scrollHeight > el.clientHeight + 1) {
+      const style = window.getComputedStyle(el);
+      const overflowY = style.overflowY;
+      if (
+        overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay' ||
+        el === root ||
+        el === portalRoot
+      ) {
+        return el;
+      }
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function handleTouchStart(e: TouchEvent) {
+  if (e.touches.length === 1) {
+    lastTouchY = e.touches[0].clientY;
+  }
+}
+
+function handleTouchMove(e: TouchEvent) {
+  if (activeLockStack.length === 0 || e.touches.length !== 1) return;
+
+  const topEntry = activeLockStack[activeLockStack.length - 1];
+  const root = topEntry.scrollContainerRef?.current;
+  const currentY = e.touches[0].clientY;
+  const deltaY = lastTouchY - currentY; // > 0 — свайп вверх (скролл вниз)
+  lastTouchY = currentY;
+
+  const scrollable = findScrollableElement(e.target, root);
+
+  if (!scrollable) {
+    if (e.cancelable) e.preventDefault();
+    return;
+  }
+
+  const { scrollTop, scrollHeight, clientHeight } = scrollable;
+  const isAtTop = scrollTop <= 0 && deltaY < 0;
+  const isAtBottom =
+    scrollTop + clientHeight >= scrollHeight - 1 && deltaY > 0;
+
+  if (isAtTop || isAtBottom) {
+    if (e.cancelable) e.preventDefault();
+  }
+}
+
+function handleWheel(e: WheelEvent) {
+  if (activeLockStack.length === 0) return;
+
+  const topEntry = activeLockStack[activeLockStack.length - 1];
+  const root = topEntry.scrollContainerRef?.current;
+  const scrollable = findScrollableElement(e.target, root);
+
+  if (!scrollable) {
+    if (e.cancelable) e.preventDefault();
+    return;
+  }
+
+  const { scrollTop, scrollHeight, clientHeight } = scrollable;
+  const isAtTop = scrollTop <= 0 && e.deltaY < 0;
+  const isAtBottom =
+    scrollTop + clientHeight >= scrollHeight - 1 && e.deltaY > 0;
+
+  if (isAtTop || isAtBottom) {
+    if (e.cancelable) e.preventDefault();
+  }
+}
+
+function syncGlobalListeners() {
+  if (typeof document === 'undefined') return;
+
+  if (activeLockStack.length > 0 && !listenersAttached) {
+    document.addEventListener('touchstart', handleTouchStart, { passive: true });
+    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+    document.addEventListener('wheel', handleWheel, { passive: false });
+    listenersAttached = true;
+  } else if (activeLockStack.length === 0 && listenersAttached) {
+    document.removeEventListener('touchstart', handleTouchStart);
+    document.removeEventListener('touchmove', handleTouchMove);
+    document.removeEventListener('wheel', handleWheel);
+    listenersAttached = false;
+  }
+}
+
 /**
- * Блокировка прокрутки фона для модальных окон и шторок без принудительного Layout Reflow.
+ * Стек-ориентированная блокировка прокрутки фона для модальных окон и шторок без Layout Reflow.
  *
- * Вместо мутации `document.documentElement.style.overflow = "hidden"` и чтения
- * `clientWidth`/`offsetWidth`/`getComputedStyle` в первом кадре анимации (что в iOS Safari
- * при `window.scrollY > 0` разрушает аппаратное дерево прокрутки ScrollingTreeScrollingNode
- * и вызывает фриз 80–120 мс), перехватывает события `touchmove` и `wheel` на уровне документа,
- * разрешая нативный скролл только внутри контейнера модального окна.
+ * Когда поверх открытой стопки (`AssetStack`) открывается форма редактирования (`CashForm`, `CryptoForm`, `InvestmentForm`),
+ * активным считается только верхнее модальное окно в стеке (`activeLockStack[activeLockStack.length - 1]`),
+ * благодаря чему нижняя модалка не блокирует события `touchmove` и `wheel` в верхней форме.
  */
 export function useModalScrollLock(
   isOpen: boolean,
@@ -16,82 +132,21 @@ export function useModalScrollLock(
   useEffect(() => {
     if (!isOpen) return;
 
-    const findScrollableInModal = (
-      target: EventTarget | null,
-      root: HTMLElement | null | undefined
-    ): HTMLElement | null => {
-      if (!root || !(target instanceof Node) || !root.contains(target)) {
-        return null;
-      }
-      let el: HTMLElement | null =
-        target instanceof HTMLElement ? target : target.parentElement;
-      while (el && el !== root.parentElement) {
-        if (el.scrollHeight > el.clientHeight + 1) {
-          return el;
-        }
-        el = el.parentElement;
-      }
-      return null;
+    const entry: LockEntry = {
+      id: Symbol('modal-scroll-lock'),
+      scrollContainerRef,
     };
 
-    let startY = 0;
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 1) {
-        startY = e.touches[0].clientY;
-      }
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      const root = scrollContainerRef?.current;
-      const scrollable = findScrollableInModal(e.target, root);
-
-      if (!scrollable) {
-        if (e.cancelable) e.preventDefault();
-        return;
-      }
-
-      const currentY = e.touches[0].clientY;
-      const deltaY = startY - currentY; // > 0 — скролл вниз
-      const { scrollTop, scrollHeight, clientHeight } = scrollable;
-
-      const isAtTop = scrollTop <= 0 && deltaY < 0;
-      const isAtBottom =
-        scrollTop + clientHeight >= scrollHeight - 1 && deltaY > 0;
-
-      if (isAtTop || isAtBottom) {
-        if (e.cancelable) e.preventDefault();
-      }
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      const root = scrollContainerRef?.current;
-      const scrollable = findScrollableInModal(e.target, root);
-
-      if (!scrollable) {
-        if (e.cancelable) e.preventDefault();
-        return;
-      }
-
-      const { scrollTop, scrollHeight, clientHeight } = scrollable;
-      const isAtTop = scrollTop <= 0 && e.deltaY < 0;
-      const isAtBottom =
-        scrollTop + clientHeight >= scrollHeight - 1 && e.deltaY > 0;
-
-      if (isAtTop || isAtBottom) {
-        if (e.cancelable) e.preventDefault();
-      }
-    };
-
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: false });
-    document.addEventListener('wheel', onWheel, { passive: false });
+    activeLockStack.push(entry);
+    syncGlobalListeners();
 
     return () => {
-      document.removeEventListener('touchstart', onTouchStart);
-      document.removeEventListener('touchmove', onTouchMove);
-      document.removeEventListener('wheel', onWheel);
+      const idx = activeLockStack.findIndex((item) => item.id === entry.id);
+      if (idx !== -1) {
+        activeLockStack.splice(idx, 1);
+      }
+      syncGlobalListeners();
     };
   }, [isOpen, scrollContainerRef]);
 }
+

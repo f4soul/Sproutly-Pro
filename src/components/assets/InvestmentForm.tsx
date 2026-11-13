@@ -126,16 +126,17 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
   };
 
   return (
-    <Dialog as="div" className="fixed inset-0 z-[100] pointer-events-none" open={true} onClose={() => safeClose()} static __demoMode>
+    <Dialog as="div" className="fixed inset-0 z-[110] pointer-events-none" open={true} onClose={() => safeClose()} static __demoMode>
       <motion.div 
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
-        className="fixed inset-y-0 right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90"
+        className="fixed inset-y-0 right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
+        onClick={() => safeClose()}
         aria-hidden="true"
       />
-      <div className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none">
+      <div className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none z-10">
         <Dialog.Panel as={Fragment}>
           <motion.div
             initial={{ opacity: 0, y: 48, scale: 0.98 }}
