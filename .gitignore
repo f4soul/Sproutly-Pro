@@ -10,6 +10,7 @@ coverage/
 firebase-applet-config.json
 # Документация и промпты
 docs/
+archive/
 
 # Аудит и ревью
 AUDIT_REVIEW.md

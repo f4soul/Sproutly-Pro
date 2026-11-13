@@ -122,12 +122,12 @@ export const DepositCard: React.FC<DepositCardProps> = React.memo(({
               </span>
             )}
           </div>
-          <div className="min-w-0 flex-1 flex flex-col items-start justify-center gap-1">
+          <div className="min-w-0 flex-1 flex flex-col items-start justify-center gap-0.5">
             <h3 className="font-bold text-sm text-slate-950 dark:text-white truncate max-w-full leading-tight">
               {deposit.bank}
             </h3>
             {isSavingsAccount && (
-              <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full leading-none shrink-0 border border-deposit-500/25 bg-deposit-500/10 text-deposit-600 dark:text-deposit-400 shadow-xs whitespace-nowrap max-w-fit">
+              <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest leading-none shrink-0 text-deposit-600 dark:text-deposit-400 whitespace-nowrap max-w-fit">
                 Накопительный
               </span>
             )}

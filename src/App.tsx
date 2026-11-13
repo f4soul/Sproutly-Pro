@@ -5,7 +5,7 @@ import { GlobalToasts } from './components/ui/GlobalToasts';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, initDB } from './config/db';
 
-const UnifiedDashboard = lazy(() => import('./components/dashboard/UnifiedDashboard').then(m => ({ default: m.UnifiedDashboard })));
+import { UnifiedDashboard } from './components/dashboard/UnifiedDashboard';
 const AssetsView = lazy(() => import('./components/assets/AssetsView').then(m => ({ default: m.AssetsView })));
 const DepositHeatmap = lazy(() => import('./components/deposits/DepositHeatmap').then(m => ({ default: m.DepositHeatmap })));
 const Settings = lazy(() => import('./components/settings/Settings').then(m => ({ default: m.Settings })));
@@ -77,10 +77,10 @@ function AppContent() {
     }
   }, []);
 
-  const { state } = useIncome();
-  const { appSettings: _appSettings, taxSettings: _taxSettings } = useSettings();
-  const { deposits: _deposits } = useDeposits();
-  const { cashAssets: _cashAssets, investmentAssets: _investmentAssets, cryptoAssets: _cryptoAssets } = useAssets();
+  const { state, isInitialized: isIncomeInitialized } = useIncome();
+  const { appSettings: _appSettings, taxSettings: _taxSettings, isSettingsLoading } = useSettings();
+  const { deposits: _deposits, isDepositsLoading } = useDeposits();
+  const { cashAssets: _cashAssets, investmentAssets: _investmentAssets, cryptoAssets: _cryptoAssets, isAssetsLoading } = useAssets();
   
   const isLockActive = useMemo(() => {
     return !!(_appSettings && _appSettings.privacyLock?.enabled && (_appSettings.privacyLock?.pin || _appSettings.privacyLock?.pinHash));
@@ -282,7 +282,7 @@ function AppContent() {
   const taxSettings = _taxSettings || [];
   const appSettings = _appSettings;
 
-  const isLoading = _appSettings === undefined || _deposits === undefined || _taxSettings === undefined || _cashAssets === undefined;
+  const isLoading = isSettingsLoading || isDepositsLoading || isAssetsLoading || !isIncomeInitialized;
 
   const selectedYear = state?.activeYear || new Date().getFullYear();
 

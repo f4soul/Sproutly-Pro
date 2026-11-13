@@ -11,6 +11,7 @@ interface IncomeContextType {
   state: AppState;
   setState: (newState: AppState | ((prevState: AppState) => AppState)) => void;
   isInitialized: boolean;
+  hasLocalRecord: boolean;
 }
 
 const IncomeContext = createContext<IncomeContextType | null>(null);
@@ -64,92 +65,73 @@ const normalizeIncomeState = (data: any): AppState => {
 };
 
 export const IncomeProvider = ({ children }: { children: ReactNode }) => {
-  const [localState, setLocalState] = useState<AppState>(getInitialState());
-  const [isInitialized, setIsInitialized] = useState(false);
+  const [optimisticState, setOptimisticState] = useState<(AppState & { updatedAt?: number; userId?: string }) | null>(null);
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const { user } = useAuthSync();
   const userUid = user?.uid || null;
   const prevUserUid = useRef<string | null>(userUid);
 
-  // Re-fetch from Dexie when user changes — deps array triggers re-query
+  // Read immediately from Dexie on cold start without waiting for Firebase Auth to resolve.
+  // Returns `undefined` while Dexie is reading IndexedDB, `null` if no record exists, or the record object.
   const dbState = useLiveQuery(
-    () => db.incomeState.get('main'),
-    [userUid]
+    () => db.incomeState.get('main').then((record) => record ?? null),
+    []
   );
 
-  // Handle user change — reset local state
+  // Reset optimistic state only when switching between actual authenticated accounts or logging out
   useEffect(() => {
-    if (userUid !== prevUserUid.current) {
-      setLocalState(getInitialState());
-      setIsInitialized(false);
-      prevUserUid.current = userUid;
+    if (prevUserUid.current !== null && userUid !== prevUserUid.current) {
+      setOptimisticState(null);
     }
+    prevUserUid.current = userUid;
   }, [userUid]);
 
-  // Sync localState from Dexie dbState.
-  // CRITICAL: userUid is in deps so this effect re-runs after user change reset.
-  useEffect(() => {
-    // No user — not initialized, wait for login
-    if (userUid === null) {
-      return;
+  const isInitialized = dbState !== undefined;
+  const hasLocalRecord = dbState !== undefined && dbState !== null;
+
+  // Compute effective state synchronously during render so there is zero frame gap
+  // between Dexie resolving `dbState` and `state` containing the full salary/income data.
+  const state = React.useMemo<AppState>(() => {
+    if (dbState === undefined || dbState === null) {
+      return optimisticState ? normalizeIncomeState(optimisticState) : getInitialState();
     }
 
-    // Still loading from Dexie
-    if (dbState === undefined) {
-      return;
+    // Verify record does not belong to a different authenticated user
+    if (userUid !== null && dbState.userId && dbState.userId !== 'guest' && dbState.userId !== userUid) {
+      return optimisticState ? normalizeIncomeState(optimisticState) : getInitialState();
     }
 
-    // No income record in Dexie — initialized but empty (wait for sync)
-    if (dbState === null) {
-      if (!isInitialized) setIsInitialized(true);
-      return;
-    }
-
-    // Dexie has data — verify it belongs to the current user
-    // This prevents loading stale data from a previous user if clearLocalData failed
-    if (dbState.userId && dbState.userId !== userUid) {
-      // Stale data — mark as initialized (show defaults) and wait for sync to write correct data
-      if (!isInitialized) setIsInitialized(true);
-      return;
-    }
-
-    // Check if we should skip (local is newer or equal — prevents overwriting optimistic updates)
-    const localUpdated = (localState as AppState & { updatedAt?: number }).updatedAt || 0;
+    const localUpdated = optimisticState?.updatedAt || 0;
     const dbUpdated = (dbState as AppState & { updatedAt?: number }).updatedAt || 0;
 
-    if (localUpdated > 0 && localUpdated >= dbUpdated) {
-      // Local is newer or equal — skip, just ensure initialized
-      if (!isInitialized) setIsInitialized(true);
-      return;
+    if (optimisticState && localUpdated > 0 && localUpdated >= dbUpdated) {
+      return normalizeIncomeState(optimisticState);
     }
 
-    // Normalize and set — this runs on every dbState update where remote is newer
-    const normalized = normalizeIncomeState(dbState);
-    setLocalState(normalized);
-    setIsInitialized(true);
-  }, [dbState, userUid]);
+    return normalizeIncomeState(dbState);
+  }, [dbState, optimisticState, userUid]);
 
   const setState = (newStateOrUpdater: AppState | ((prevState: AppState) => AppState)) => {
-    setLocalState((prev) => {
-      const newState = typeof newStateOrUpdater === 'function' ? newStateOrUpdater(prev) : newStateOrUpdater;
-      const stateWithTime = { ...newState, updatedAt: Date.now(), userId: userUid || 'guest' };
+    const baseState = state;
+    const newState = typeof newStateOrUpdater === 'function' ? newStateOrUpdater(baseState) : newStateOrUpdater;
+    const stateWithTime = { ...newState, updatedAt: Date.now(), userId: userUid || 'guest' };
 
-      db.incomeState.put({ ...stateWithTime, id: 'main' }).then(() => {
-        if (user) {
-          if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
-          syncTimeoutRef.current = setTimeout(() => {
-            syncWithFirebase().catch((e) => logger.error('Sync failed', e));
-          }, 5000);
-        }
-      }).catch((e) => {
-        logger.error('Failed to update db state', e);
-      });
-      return stateWithTime;
+    setOptimisticState(stateWithTime);
+
+    db.incomeState.put({ ...stateWithTime, id: 'main' }).then(() => {
+      if (user) {
+        if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = setTimeout(() => {
+          syncWithFirebase().catch((e) => logger.error('Sync failed', e));
+        }, 5000);
+      }
+    }).catch((e) => {
+      logger.error('Failed to update db state', e);
     });
   };
 
   return (
-    <IncomeContext.Provider value={{ state: localState, setState, isInitialized }}>
+    <IncomeContext.Provider value={{ state, setState, isInitialized, hasLocalRecord }}>
       {children}
     </IncomeContext.Provider>
   );

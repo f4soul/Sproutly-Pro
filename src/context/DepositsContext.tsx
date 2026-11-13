@@ -5,6 +5,7 @@ import { Deposit } from '../types';
 
 interface DepositsContextType {
   deposits: Deposit[];
+  isDepositsLoading: boolean;
 }
 
 const DepositsContext = createContext<DepositsContextType | null>(null);
@@ -12,9 +13,10 @@ const DepositsContext = createContext<DepositsContextType | null>(null);
 export const DepositsProvider = ({ children }: { children: ReactNode }) => {
   const depositsData = useLiveQuery(() => db.deposits.toArray());
   const deposits = useMemo(() => depositsData || [], [depositsData]);
+  const isDepositsLoading = depositsData === undefined;
 
   return (
-    <DepositsContext.Provider value={{ deposits }}>
+    <DepositsContext.Provider value={{ deposits, isDepositsLoading }}>
       {children}
     </DepositsContext.Provider>
   );

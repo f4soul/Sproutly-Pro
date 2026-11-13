@@ -18,7 +18,7 @@ export function AveragesBlock({ totalNet, isPrivate, isSyncing = false }: Averag
     </PrivacyBlur>
   );
 
-  const showShimmer = isSyncing && totalNet === 0;
+  const showShimmer = isSyncing;
 
   return (
     <motion.div

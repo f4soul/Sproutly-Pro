@@ -117,7 +117,7 @@ export const DepositRow: React.FC<DepositRowProps> = React.memo(({
                 {deposit.bank}
               </span>
               {isSavingsAccount && (
-                <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full leading-none shrink-0 border border-deposit-500/25 bg-deposit-500/10 text-deposit-600 dark:text-deposit-400 shadow-xs whitespace-nowrap max-w-fit">
+                <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest leading-none shrink-0 text-deposit-600 dark:text-deposit-400 whitespace-nowrap max-w-fit">
                   Накопительный
                 </span>
               )}

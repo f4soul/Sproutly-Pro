@@ -5,6 +5,7 @@ import { db } from '../config/db';
 interface SettingsContextType {
   appSettings: any;
   taxSettings: any;
+  isSettingsLoading: boolean;
 }
 
 const SettingsContext = createContext<SettingsContextType | null>(null);
@@ -12,9 +13,10 @@ const SettingsContext = createContext<SettingsContextType | null>(null);
 export const SettingsProvider = ({ children }: { children: ReactNode }) => {
   const appSettings = useLiveQuery(() => db.appSettings.get('main'));
   const taxSettings = useLiveQuery(() => db.taxYearSettings.toArray());
+  const isSettingsLoading = appSettings === undefined || taxSettings === undefined;
   
   return (
-    <SettingsContext.Provider value={{ appSettings, taxSettings: taxSettings || [] }}>
+    <SettingsContext.Provider value={{ appSettings, taxSettings: taxSettings || [], isSettingsLoading }}>
       {children}
     </SettingsContext.Provider>
   );

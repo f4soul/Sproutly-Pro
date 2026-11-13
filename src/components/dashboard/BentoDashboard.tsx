@@ -1,4 +1,4 @@
-import { getCryptoRate, getCryptoRates, CryptoRates } from "../../services/crypto";
+import { getCryptoRate, getCryptoRates, getCachedCryptoRates, CryptoRates } from "../../services/crypto";
 import React, { useMemo, useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -20,6 +20,7 @@ import { calculateUnifiedFinance } from "../../lib/unifiedFinance";
 import { formatCurrency, cn } from "../../lib/utils";
 import {
   getExchangeRates,
+  getCachedExchangeRates,
   convertToRub,
   CurrencyRates,
 } from "../../services/currency";
@@ -104,13 +105,13 @@ export function BentoDashboard({
   isPrivate = false,
   setIsPrivate,
 }: BentoDashboardProps) {
-  const { state, isInitialized } = useIncome();
+  const { state, isInitialized, hasLocalRecord } = useIncome();
   const { syncStatus } = useAuthSync();
-  const isSyncing = syncStatus === 'syncing' || !isInitialized;
+  const isSyncing = !isInitialized || (!hasLocalRecord && syncStatus === 'syncing');
   const selectedYear = state.activeYear;
   
-  const [rates, setRates] = React.useState<CurrencyRates | null>(null);
-  const [cryptoRates, setCryptoRates] = React.useState<CryptoRates | null>(null);
+  const [rates, setRates] = React.useState<CurrencyRates | null>(() => getCachedExchangeRates());
+  const [cryptoRates, setCryptoRates] = React.useState<CryptoRates | null>(() => getCachedCryptoRates());
   const [isInvestBreakdownOpen, setIsInvestBreakdownOpen] = useState(false);
   const investBreakdownRef = React.useRef<HTMLDivElement>(null);
 

@@ -7,6 +7,7 @@ interface AssetsContextType {
   cashAssets: CashAsset[];
   investmentAssets: InvestmentAsset[];
   cryptoAssets: CryptoAsset[];
+  isAssetsLoading: boolean;
 }
 
 const AssetsContext = createContext<AssetsContextType | null>(null);
@@ -21,9 +22,10 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   const cashAssets = useMemo(() => cashData ?? EMPTY_ARRAY, [cashData]);
   const investmentAssets = useMemo(() => investData ?? EMPTY_ARRAY, [investData]);
   const cryptoAssets = useMemo(() => cryptoData ?? EMPTY_ARRAY, [cryptoData]);
+  const isAssetsLoading = cashData === undefined || investData === undefined || cryptoData === undefined;
 
   return (
-    <AssetsContext.Provider value={{ cashAssets, investmentAssets, cryptoAssets }}>
+    <AssetsContext.Provider value={{ cashAssets, investmentAssets, cryptoAssets, isAssetsLoading }}>
       {children}
     </AssetsContext.Provider>
   );
