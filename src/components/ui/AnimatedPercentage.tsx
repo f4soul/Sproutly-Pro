@@ -27,6 +27,7 @@ export const AnimatedPercentage = ({
     <motion.div className={className} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
       {showArrow && (
         <motion.span
+          initial={false}
           animate={{ rotate: value >= 0 ? 0 : 180 }}
           style={{ display: 'inline-block' }}
         >

@@ -187,7 +187,7 @@ export function IncomeMobileView({
               }}
             >
               <div className="flex items-center gap-3">
-                <motion.div animate={{ rotate: isExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }} className="text-slate-400">
+                <motion.div initial={false} animate={{ rotate: isExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }} className="text-slate-400">
                    <ChevronDown className="w-5 h-5" />
                 </motion.div>
                 <div className="flex flex-col">

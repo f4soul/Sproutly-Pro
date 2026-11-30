@@ -120,7 +120,7 @@ export function DepositsTaxSettings() {
                   }}
                 >
                   <div className="flex items-center gap-3">
-                    <motion.div animate={{ rotate: isExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
+                    <motion.div initial={false} animate={{ rotate: isExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
                       <ChevronDown size={20} className="text-slate-500" />
                     </motion.div>
                     <span className="text-base font-bold text-slate-950 dark:text-white tabular-nums">{setting.year}</span>

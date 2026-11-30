@@ -141,7 +141,7 @@ export function TaxBracketsSettings() {
                   }}
                 >
                   <div className="flex items-center gap-3">
-                    <motion.div animate={{ rotate: isYearExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
+                    <motion.div initial={false} animate={{ rotate: isYearExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
                       <ChevronDown size={20} className="text-slate-500" />
                     </motion.div>
                     <span className="text-base font-bold text-slate-950 dark:text-white tabular-nums">{year}</span>
@@ -200,7 +200,7 @@ export function TaxBracketsSettings() {
                               }}
                             >
                               <div className="flex items-center gap-2 min-w-0 pr-2">
-                                <motion.div animate={{ rotate: isBracketExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
+                                <motion.div initial={false} animate={{ rotate: isBracketExpanded ? 0 : -90 }} transition={{ type: "spring", stiffness: 350, damping: 30 }}>
                                   <ChevronDown size={16} className="text-slate-500 opacity-50 shrink-0" />
                                 </motion.div>
                                 <span className="text-sm font-bold text-slate-950 dark:text-white truncate">{bracket.label || `Ступень ${index + 1}`}</span>

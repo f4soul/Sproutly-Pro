@@ -127,17 +127,19 @@ export function AssetStack<T>({
                   className="relative z-10 w-full max-w-xl bg-white dark:bg-slate-950 rounded-t-[2rem] rounded-b-none pointer-fine:rounded-[2.5rem] shadow-2xl overflow-hidden pointer-events-auto border border-slate-200/60 dark:border-white/[0.08] flex flex-col max-h-[90vh] pointer-fine:max-h-[85vh] transform-gpu will-change-[transform,opacity]"
                 >
                   {/* Modal Header */}
-                  <div className="relative z-20 px-6 py-5 sm:px-8 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-start shrink-0 bg-white dark:bg-slate-950">
-                    <div>
-                      <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3">
-                        {groupIcon}
-                        {groupTitle}
-                      </h3>
-                      {groupSubtitle && (
-                        <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">
-                          {groupSubtitle}
-                        </p>
-                      )}
+                  <div className="relative z-20 px-5 py-4 sm:px-7 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-3 shrink-0 bg-white dark:bg-slate-950">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {groupIcon}
+                      <div className="flex flex-col justify-center min-w-0">
+                        <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate">
+                          {groupTitle}
+                        </h3>
+                        {groupSubtitle && (
+                          <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
+                            {groupSubtitle}
+                          </p>
+                        )}
+                      </div>
                     </div>
                     <button 
                       type="button"
