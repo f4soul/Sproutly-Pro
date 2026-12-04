@@ -13,6 +13,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { SproutlyLogo } from '../ui/SproutlyLogo';
 import { ReleaseNotesDialog } from '../ui/ReleaseNotesDialog';
 import { applyThemeToDom } from '../../lib/theme';
+import { isAdminEmail } from '../../lib/security';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -123,7 +124,7 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const cancelLogoutRef = useRef<HTMLButtonElement>(null);
   const { appSettings } = useSettings();
-  const isAdmin = user?.email === 'filimlive@gmail.com';
+  const isAdmin = isAdminEmail(user?.email);
   const [isMobileHeaderHidden, setIsMobileHeaderHidden] = useState(false);
   const { scrollY } = useScroll();
 

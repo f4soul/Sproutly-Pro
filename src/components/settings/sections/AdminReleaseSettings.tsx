@@ -8,6 +8,7 @@ import { logger } from '../../../lib/logger';
 import { changelog } from '../../../data/changelog';
 import { getDeviceFcmToken } from '../../../services/notifications';
 import { cn } from '../../../lib/utils';
+import { isAdminEmail } from '../../../lib/security';
 
 /**
  * Умные окончания для личных устройств пользователя:
@@ -78,7 +79,7 @@ export function AdminReleaseSettings() {
   }, [latestRelease.version, defaultPushTitle, defaultPushBody]);
 
   // Security guard: only visible to admin
-  if (user?.email !== 'filimlive@gmail.com') {
+  if (!isAdminEmail(user?.email)) {
     return null;
   }
 

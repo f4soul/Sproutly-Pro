@@ -1,4 +1,18 @@
 import type { Request, Response } from 'express';
+import { createHash } from 'crypto';
+
+const DEFAULT_ADMIN_EMAIL_SHA256 = '556b2bdbf179805f93a83191cf1747fafb3aab4b737eab6e46e3d13f3dfff349';
+
+function isAuthorizedAdminEmail(email?: string): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  const configuredAdmin = (process.env.ADMIN_EMAIL || process.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+  if (configuredAdmin) {
+    return normalized === configuredAdmin;
+  }
+  const hash = createHash('sha256').update(normalized).digest('hex');
+  return hash === DEFAULT_ADMIN_EMAIL_SHA256;
+}
 
 export default async function handler(req: Request, res: Response) {
   if (req.method !== 'POST') {
@@ -19,13 +33,13 @@ export default async function handler(req: Request, res: Response) {
         isAuthorized = true;
         senderEmail = 'cron-system';
       } else {
-        // Inspect token claims for filimlive@gmail.com
+        // Inspect token claims for administrator email
         try {
           const parts = token.split('.');
           if (parts.length >= 2) {
             const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf-8'));
             const nowSec = Math.floor(Date.now() / 1000);
-            if (payload.email === 'filimlive@gmail.com' && payload.exp > nowSec) {
+            if (isAuthorizedAdminEmail(payload.email) && payload.exp > nowSec) {
               isAuthorized = true;
               senderEmail = payload.email;
               senderUid = payload.user_id || payload.sub;
@@ -160,16 +174,18 @@ export default async function handler(req: Request, res: Response) {
           }
         }
 
-        // Also check if any documents with email 'filimlive@gmail.com' exist
-        const querySnapshot = await db.collection('users').where('email', '==', 'filimlive@gmail.com').get();
-        for (const doc of querySnapshot.docs) {
-          const tokens: string[] = doc.data()?.fcmTokens || [];
-          for (const t of tokens) {
-            if (typeof t === 'string' && t.trim().length > 0) {
-              const cleanToken = t.trim();
-              if (!uniqueTokensSet.has(cleanToken)) {
-                uniqueTokensSet.add(cleanToken);
-                tokenMappings.push({ userId: doc.id, token: cleanToken });
+        // Also check if any documents matching the admin senderEmail exist
+        if (senderEmail && senderEmail !== 'cron-system') {
+          const querySnapshot = await db.collection('users').where('email', '==', senderEmail).get();
+          for (const doc of querySnapshot.docs) {
+            const tokens: string[] = doc.data()?.fcmTokens || [];
+            for (const t of tokens) {
+              if (typeof t === 'string' && t.trim().length > 0) {
+                const cleanToken = t.trim();
+                if (!uniqueTokensSet.has(cleanToken)) {
+                  uniqueTokensSet.add(cleanToken);
+                  tokenMappings.push({ userId: doc.id, token: cleanToken });
+                }
               }
             }
           }
