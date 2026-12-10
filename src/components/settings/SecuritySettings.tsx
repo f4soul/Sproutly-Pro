@@ -57,10 +57,13 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const triggerErrorShake = () => {
+  const triggerErrorShake = (onReset?: () => void) => {
     setIsErrorShake(true);
-    vibrate([60, 60, 60]);
-    setTimeout(() => setIsErrorShake(false), 500);
+    vibrate([50, 50, 50]);
+    setTimeout(() => {
+      onReset?.();
+      setIsErrorShake(false);
+    }, 500);
   };
 
   const timeoutOptions = [
@@ -125,9 +128,8 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
           vibrate(40);
         }
       } else {
-        triggerErrorShake();
         showToast('Неверный код-пароль', 'error');
-        setPinInput('');
+        triggerErrorShake(() => setPinInput(''));
       }
       return;
     }
@@ -150,8 +152,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
         vibrate(40);
       } else {
         showToast('Код-пароль не совпадает', 'error');
-        setPinConfirm('');
-        triggerErrorShake();
+        triggerErrorShake(() => setPinConfirm(''));
       }
     }
   };
@@ -518,7 +519,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                   <div className="w-13 h-13 sm:w-16 sm:h-16 rounded-full bg-primary-100/50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 flex items-center justify-center mb-4 sm:mb-6 shadow-[0_0_20px_rgba(59,130,246,0.2)]">
                     <ShieldUser className="w-7 h-7 sm:w-8 sm:h-8 stroke-[1.5px]" />
                   </div>
-                  <Dialog.Title as="h3" className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white mb-1 sm:mb-1.5 text-center">
+                  <Dialog.Title as="h3" className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mb-1 sm:mb-1.5 text-center">
                     {verificationType !== null 
                       ? 'Введите код-пароль' 
                       : step === 1 
@@ -534,15 +535,15 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                   <motion.div 
                     animate={isErrorShake ? { x: [-10, 10, -10, 10, -5, 5, 0] } : {}}
                     transition={{ duration: 0.4 }}
-                    className="flex justify-center gap-3.5 sm:gap-4 mb-6 sm:mb-9 h-3.5 sm:h-4"
+                    className="flex justify-center gap-4 mb-8 sm:mb-10 h-4"
                   >
                     {[0, 1, 2, 3].map(i => {
                       const isConfirming = verificationType === null && step === 2;
                       const val = isConfirming ? pinConfirm[i] : pinInput[i];
                       return (
                         <div key={i} className={cn(
-                          "w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full transition-all duration-300",
-                          isErrorShake 
+                          "w-4 h-4 rounded-full transition-all duration-300",
+                          isErrorShake && val
                             ? "bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.5)] scale-110" 
                             : val 
                               ? "bg-primary-500 shadow-[0_0_12px_rgba(59,130,246,0.5)] scale-110" 
@@ -552,12 +553,13 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                     })}
                   </motion.div>
 
-                  <div className="grid grid-cols-3 gap-y-2.5 sm:gap-y-4 gap-x-6 mb-5 sm:mb-8 w-full max-w-[260px] sm:max-w-[280px]">
+                  <div className="grid grid-cols-3 gap-y-4 gap-x-6 mb-5 sm:mb-8 w-full max-w-[280px]">
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (
                       <button
                         key={num}
                         type="button"
                         onClick={() => {
+                          if (isErrorShake) return;
                           vibrate(30);
                           const isConfirming = verificationType === null && step === 2;
                           if (isConfirming) {
@@ -566,15 +568,16 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                             if (pinInput.length < 4) setPinInput(prev => prev + num);
                           }
                         }}
-                        className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-xl sm:text-2xl font-light text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-colors duration-75 active:scale-90 mx-auto cursor-pointer outline-none"
+                        className="w-16 h-16 rounded-full flex items-center justify-center text-2xl font-light text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-all duration-75 active:scale-90 mx-auto cursor-pointer outline-none"
                       >
                         {num}
                       </button>
                     ))}
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center mx-auto" />
+                    <div className="w-16 h-16 flex items-center justify-center mx-auto" />
                     <button
                       type="button"
                       onClick={() => {
+                        if (isErrorShake) return;
                         vibrate(30);
                         const isConfirming = verificationType === null && step === 2;
                         if (isConfirming) {
@@ -583,14 +586,15 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                           if (pinInput.length < 4) setPinInput(prev => prev + 0);
                         }
                       }}
-                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-xl sm:text-2xl font-light text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-colors duration-75 active:scale-90 mx-auto cursor-pointer outline-none"
+                      className="w-16 h-16 rounded-full flex items-center justify-center text-2xl font-light text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-all duration-75 active:scale-90 mx-auto cursor-pointer outline-none"
                     >
                       0
                     </button>
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center mx-auto">
+                    <div className="w-16 h-16 flex items-center justify-center mx-auto">
                       <button
                         type="button"
                         onClick={() => {
+                          if (isErrorShake) return;
                           vibrate(30);
                           const isConfirming = verificationType === null && step === 2;
                           if (isConfirming) {
@@ -599,9 +603,9 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                             setPinInput(prev => prev.slice(0, -1));
                           }
                         }}
-                        className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-colors duration-75 active:scale-90 cursor-pointer outline-none"
+                        className="w-16 h-16 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 active:bg-slate-300 dark:active:bg-slate-700 transition-all duration-75 active:scale-90 cursor-pointer outline-none"
                       >
-                        <Delete className="w-5 h-5 sm:w-6 sm:h-6 stroke-[1.5px]" />
+                        <Delete className="w-6 h-6 stroke-[1.5px]" />
                       </button>
                     </div>
                   </div>

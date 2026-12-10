@@ -105,10 +105,11 @@ export function BentoDashboard({
   isPrivate = false,
   setIsPrivate,
 }: BentoDashboardProps) {
-  const { state, isInitialized, hasLocalRecord } = useIncome();
+  const { state, setState, isInitialized, hasLocalRecord } = useIncome();
   const { syncStatus } = useAuthSync();
   const isSyncing = !isInitialized || (!hasLocalRecord && syncStatus === 'syncing');
   const selectedYear = state.activeYear;
+  const currentYear = new Date().getFullYear();
   
   const [rates, setRates] = React.useState<CurrencyRates | null>(() => getCachedExchangeRates());
   const [cryptoRates, setCryptoRates] = React.useState<CryptoRates | null>(() => getCachedCryptoRates());
@@ -738,7 +739,16 @@ export function BentoDashboard({
         </motion.div>
       </motion.div>
 
-      <UpcomingEvents events={data.upcomingEvents} isPrivate={isPrivate} />
+      <UpcomingEvents
+        events={data.upcomingEvents}
+        isPrivate={isPrivate}
+        selectedYear={selectedYear}
+        onSwitchToCurrentYear={
+          selectedYear < currentYear
+            ? () => setState((prev) => ({ ...prev, activeYear: currentYear }))
+            : undefined
+        }
+      />
     </div>
   );
 }

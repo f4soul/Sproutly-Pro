@@ -1,13 +1,66 @@
+import React from 'react';
 import { cn } from '../../lib/utils';
 
 interface EmptyStateProps {
   className?: string;
+  icon?: React.ReactNode;
+  title?: string;
+  description?: string;
+  action?: React.ReactNode;
+  accent?: 'neutral' | 'deposit' | 'primary';
 }
 
-export function EmptyState({ className }: EmptyStateProps) {
+export function EmptyState({
+  className,
+  icon,
+  title,
+  description,
+  action,
+  accent = 'neutral',
+}: EmptyStateProps) {
+  if (!title && !description && !icon && !action) {
+    return (
+      <div
+        className={cn(
+          'flex w-full items-center justify-center py-4 text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500 opacity-70',
+          className
+        )}
+      >
+        Нет данных
+      </div>
+    );
+  }
+
+  const iconBoxClasses =
+    accent === 'deposit'
+      ? 'bg-deposit-500/10 dark:bg-deposit-500/[0.08] border-deposit-500/20 text-deposit-600 dark:text-deposit-400'
+      : accent === 'primary'
+        ? 'bg-primary-500/10 dark:bg-primary-500/[0.08] border-primary-500/20 text-primary-600 dark:text-primary-400'
+        : 'bg-slate-100/80 dark:bg-white/[0.03] border-slate-200/70 dark:border-white/[0.07] text-slate-500 dark:text-slate-400';
+
   return (
-    <div className={cn("flex w-full items-center justify-center py-4 text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500 opacity-70", className)}>
-      Нет данных
+    <div className={cn('flex w-full flex-col items-center justify-center text-center py-4', className)}>
+      {icon && (
+        <div
+          className={cn(
+            'w-11 h-11 rounded-2xl border flex items-center justify-center mb-3 shadow-inner',
+            iconBoxClasses
+          )}
+        >
+          {icon}
+        </div>
+      )}
+      {title && (
+        <p className="text-xs font-bold text-slate-800 dark:text-slate-200 tracking-tight max-w-lg px-2">
+          {title}
+        </p>
+      )}
+      {description && (
+        <p className="text-[11px] text-slate-500 mt-1 max-w-md px-2 leading-relaxed">
+          {description}
+        </p>
+      )}
+      {action && <div className="mt-3.5">{action}</div>}
     </div>
   );
 }

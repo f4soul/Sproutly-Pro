@@ -14,7 +14,25 @@ import { ru } from "date-fns/locale/ru";
 import { DropdownPortal } from "../ui/DropdownPortal";
 import { ClearButton } from "../ui/ClearButton";
 import { StepperButton } from "../ui/StepperButton";
-import { getCryptoRates, getCachedCryptoRates, getCryptoRate, CryptoRates } from "../../services/crypto";
+import {
+  getCryptoRates,
+  getCachedCryptoRates,
+  getCryptoRate,
+  getCachedUsdtRubRateOnDate,
+  getUsdtRubRateOnDate,
+  getCachedCoinUsdtRateOnDate,
+  getCoinUsdtRateOnDate,
+  CryptoRates,
+  UsdtRubRateInfo,
+  CoinUsdtRateInfo,
+} from "../../services/crypto";
+import {
+  classifyCryptoHistoryNeed,
+  extractLegacyPurchaseRate,
+  formatCryptoRate,
+  normalizePurchaseDateKey,
+  resolveCryptoPurchaseRate,
+} from "../../services/cryptoPurchaseRate";
 import { formatCurrency } from "../../lib/taxCalculator";
 import { useSafeModalClose } from "../../hooks/useSafeModalClose";
 import { useModalScrollLock } from "../../lib/useModalScrollLock";
@@ -28,20 +46,6 @@ interface CryptoFormProps {
   assetToEdit?: CryptoAsset;
 }
 
-function extractLegacyCommentRate(comment?: string): { rate?: number; cleanComment: string } {
-  if (!comment) return { cleanComment: "" };
-  const match = comment.match(/курс\s*покупки\s*[:\-—]?\s*([0-9]+(?:[\s.,][0-9]+)*)/i);
-  if (!match) return { cleanComment: comment };
-  const rawNum = match[1].replace(/\s+/g, "").replace(",", ".");
-  const parsed = Number(rawNum);
-  if (isNaN(parsed) || parsed <= 0) return { cleanComment: comment };
-  const cleaned = comment
-    .replace(match[0], "")
-    .replace(/^[\s,;•\-—]+|[\s,;•\-—]+$/g, "")
-    .trim();
-  return { rate: parsed, cleanComment: cleaned };
-}
-
 export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
   const { safeClose, isSubmitting } = useSafeModalClose(onClose);
   const comboboxRef = useRef<HTMLDivElement>(null);
@@ -49,7 +53,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
   useModalScrollLock(true, modalBodyRef);
 
   const initialLegacy = assetToEdit && !assetToEdit.purchaseRate
-    ? extractLegacyCommentRate(assetToEdit.comment)
+    ? extractLegacyPurchaseRate(assetToEdit.comment)
     : null;
 
   const [formData, setFormData] = useState<Partial<CryptoAsset>>(
@@ -65,12 +69,77 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
           amount: 0,
           purchaseRate: undefined,
           comment: "",
-          purchaseDate: new Date().toISOString().split('T')[0],
+          purchaseDate: toISOLocalDate(new Date()),
         },
   );
 
   const [query, setQuery] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const [rates, setRates] = useState<CryptoRates | null>(() => getCachedCryptoRates());
+  const [asyncUsdtRubState, setAsyncUsdtRubState] = useState<{
+    key: string;
+    info: UsdtRubRateInfo | null;
+  } | null>(null);
+  const [isLoadingUsdtRate, setIsLoadingUsdtRate] = useState(false);
+  const [asyncCoinUsdtState, setAsyncCoinUsdtState] = useState<{
+    key: string;
+    info: CoinUsdtRateInfo | null;
+  } | null>(null);
+  const [isLoadingCoinRate, setIsLoadingCoinRate] = useState(false);
+
+  const todayKey = toISOLocalDate(new Date());
+  const tickerUpper = (formData.ticker || "").trim().toUpperCase();
+  const isUsdt = tickerUpper === "USDT";
+  const dateKeyRaw = (formData.purchaseDate || "").trim();
+  const usdtRateKey = normalizePurchaseDateKey(formData.purchaseDate) || todayKey;
+  const coinRateKey = !isUsdt && tickerUpper ? `${tickerUpper}_${dateKeyRaw}` : "";
+
+  const historyNeed = classifyCryptoHistoryNeed({
+    ticker: formData.ticker,
+    amount: formData.amount,
+    quantity: formData.quantity,
+    manualPurchaseRate: formData.purchaseRate,
+    comment: formData.comment,
+  });
+
+  const syncCoinUsdtInfo =
+    historyNeed.needsCoinHistory && tickerUpper
+      ? getCachedCoinUsdtRateOnDate(tickerUpper, formData.purchaseDate, rates, {
+          allowLiveFallbackForPast: false,
+        })
+      : null;
+
+  const resolvedAsyncCoin =
+    asyncCoinUsdtState?.key === coinRateKey ? asyncCoinUsdtState.info : null;
+
+  const coinUsdtInfo: CoinUsdtRateInfo | null =
+    historyNeed.needsCoinHistory && tickerUpper
+      ? syncCoinUsdtInfo ?? resolvedAsyncCoin
+      : null;
+
+  const isCoinRatePending =
+    historyNeed.needsCoinHistory &&
+    Boolean(tickerUpper) &&
+    !syncCoinUsdtInfo &&
+    (isLoadingCoinRate || asyncCoinUsdtState?.key !== coinRateKey);
+
+  const syncUsdtRubInfo = historyNeed.needsUsdtRubHistory
+    ? getCachedUsdtRubRateOnDate(formData.purchaseDate, rates, {
+        allowLiveFallbackForPast: false,
+      })
+    : null;
+
+  const resolvedAsyncUsdt =
+    asyncUsdtRubState?.key === usdtRateKey ? asyncUsdtRubState.info : null;
+
+  const usdtRubInfo: UsdtRubRateInfo | null = historyNeed.needsUsdtRubHistory
+    ? syncUsdtRubInfo ?? resolvedAsyncUsdt
+    : null;
+
+  const isUsdtRatePending =
+    historyNeed.needsUsdtRubHistory &&
+    !syncUsdtRubInfo &&
+    (isLoadingUsdtRate || asyncUsdtRubState?.key !== usdtRateKey);
 
   useEffect(() => {
     getCryptoRates().then((nextRates) => {
@@ -79,6 +148,71 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!historyNeed.needsCoinHistory || !tickerUpper) {
+      setIsLoadingCoinRate(false);
+      return;
+    }
+
+    let cancelled = false;
+    const cachedCoin = getCachedCoinUsdtRateOnDate(tickerUpper, formData.purchaseDate, rates, {
+      allowLiveFallbackForPast: false,
+    });
+    if (cachedCoin) {
+      setAsyncCoinUsdtState({ key: coinRateKey, info: cachedCoin });
+      setIsLoadingCoinRate(false);
+      return;
+    }
+
+    setIsLoadingCoinRate(true);
+    getCoinUsdtRateOnDate(tickerUpper, formData.purchaseDate, rates)
+      .then((info) => {
+        if (!cancelled) {
+          setAsyncCoinUsdtState({ key: coinRateKey, info: info ?? null });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCoinRate(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [historyNeed.needsCoinHistory, tickerUpper, formData.purchaseDate, coinRateKey, rates]);
+
+  useEffect(() => {
+    if (!historyNeed.needsUsdtRubHistory) {
+      setIsLoadingUsdtRate(false);
+      return;
+    }
+
+    let cancelled = false;
+    const cached = getCachedUsdtRubRateOnDate(formData.purchaseDate, rates, {
+      allowLiveFallbackForPast: false,
+    });
+    if (cached) {
+      setAsyncUsdtRubState({ key: usdtRateKey, info: cached });
+      setIsLoadingUsdtRate(false);
+      return;
+    }
+
+    setIsLoadingUsdtRate(true);
+    getUsdtRubRateOnDate(formData.purchaseDate, rates)
+      .then((info) => {
+        if (!cancelled) {
+          setAsyncUsdtRubState({ key: usdtRateKey, info: info ?? null });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingUsdtRate(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [historyNeed.needsUsdtRubHistory, formData.purchaseDate, usdtRateKey, rates]);
+
   const [quantityStr, setQuantityStr] = useState<string>(
     assetToEdit ? assetToEdit.quantity.toString() : "",
   );
@@ -93,6 +227,34 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
   });
   const [isPurchaseDateOpen, setIsPurchaseDateOpen] = useState(false);
 
+  const currentQuoteRate = tickerUpper
+    ? getCryptoRate(tickerUpper, isUsdt ? "rub" : "usd", rates)
+    : null;
+  const currentRubQuoteRate = tickerUpper
+    ? getCryptoRate(tickerUpper, "rub", rates)
+    : null;
+  const liveUsdtRubRate = getCryptoRate("USDT", "rub", rates);
+
+  const resolvedAutoRate = resolveCryptoPurchaseRate({
+    ticker: formData.ticker,
+    amount: formData.amount,
+    quantity: formData.quantity,
+    purchaseDate: formData.purchaseDate,
+    todayDateKey: todayKey,
+    usdtRubRate: usdtRubInfo,
+    usdtRubLoading: isUsdtRatePending,
+    coinUsdtRate: coinUsdtInfo,
+    coinUsdtLoading: isCoinRatePending,
+  });
+
+  const autoPurchaseRate = resolvedAutoRate.rate;
+
+  const parsedFormDate = parseISOLocalDate(formData.purchaseDate);
+  const formattedFormDate = parsedFormDate
+    ? `${String(parsedFormDate.getDate()).padStart(2, "0")}.${String(parsedFormDate.getMonth() + 1).padStart(2, "0")}.${parsedFormDate.getFullYear()}`
+    : null;
+  const isHistoricalDate = Boolean(formData.purchaseDate && formData.purchaseDate < todayKey);
+
   const filteredTickers = query === "" 
     ? POPULAR_TICKERS 
     : POPULAR_TICKERS.filter(b => b.toLowerCase().includes(query.toLowerCase()));
@@ -101,8 +263,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
     const formatted = val.replace(",", ".");
     if (/^[0-9]*[.,]?[0-9]*$/.test(formatted) || formatted === "") {
       setter(formatted);
+      setFormError(null);
       const parsed = formatted === "" ? 0 : Number(formatted);
-      if (!isNaN(parsed)) {
+      if (Number.isFinite(parsed)) {
         setFormData((prev) => ({
           ...prev,
           [field]: parsed,
@@ -118,26 +281,59 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
     const next = Math.max(0, Math.round((current + effectiveDelta) * 10000) / 10000);
     const nextStr = next === 0 ? "0" : String(next);
     setQuantityStr(nextStr);
+    setFormError(null);
     setFormData((prev) => ({ ...prev, quantity: next }));
   };
 
   const handleClearQuantity = () => {
     setQuantityStr("");
+    setFormError(null);
     setFormData((prev) => ({ ...prev, quantity: 0 }));
   };
 
-  
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.ticker) {
-      alert("Укажите тикер");
+    const normalizedTicker = (formData.ticker || "").trim().toUpperCase();
+    if (!normalizedTicker) {
+      setFormError("Укажите тикер");
       return;
     }
+
+    const quantityVal = formData.quantity;
+    if (typeof quantityVal !== "number" || !Number.isFinite(quantityVal) || quantityVal <= 0) {
+      setFormError("Укажите количество монет больше 0");
+      return;
+    }
+
+    const amountVal = formData.amount;
+    if (typeof amountVal !== "number" || !Number.isFinite(amountVal) || amountVal <= 0) {
+      setFormError("Укажите вложенную сумму больше 0");
+      return;
+    }
+
+    const normalizedDate = normalizePurchaseDateKey(formData.purchaseDate);
+    if (normalizedDate && normalizedDate > todayKey) {
+      setFormError("Дата покупки не может быть в будущем");
+      return;
+    }
+
+    if (
+      formData.purchaseRate !== undefined &&
+      (typeof formData.purchaseRate !== "number" ||
+        !Number.isFinite(formData.purchaseRate) ||
+        formData.purchaseRate <= 0)
+    ) {
+      setFormError("Укажите корректный курс покупки больше 0");
+      return;
+    }
+
+    setFormError(null);
 
     safeClose(async () => {
       try {
         const dataToSave = {
           ...formData,
+          ticker: normalizedTicker,
           userId: auth.currentUser?.uid || "local",
           updatedAt: Date.now()
         } as CryptoAsset;
@@ -151,7 +347,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
         syncWithFirebase().catch(logger.error);
       } catch (err) {
         logger.error("Error saving crypto asset:", err);
-        alert("Ошибка при сохранении");
+        setFormError("Ошибка при сохранении");
         throw err;
       }
     });
@@ -201,7 +397,10 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Combobox
                       value={formData.ticker || ""}
-                      onChange={(val) => setFormData((prev) => ({ ...prev, ticker: val || undefined }))}
+                      onChange={(val) => {
+                        setFormError(null);
+                        setFormData((prev) => ({ ...prev, ticker: val || undefined }));
+                      }}
                     >
                     {({ open }) => (
                   <div className={cn("space-y-2 relative", open ? "z-[60]" : "z-30")}>
@@ -217,6 +416,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                             onChange={(event) => {
                               const upper = event.target.value.toUpperCase();
                               setQuery(upper);
+                              setFormError(null);
                               setFormData((prev) => ({ ...prev, ticker: upper }));
                             }}
                           />
@@ -339,16 +539,24 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                       <div 
                         className={cn(
                           "grid",
-                          (formData.ticker && (formData.quantity || 0) > 0 && rates) ? "grid-rows-[1fr] opacity-100 pointer-events-auto" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                          (tickerUpper && (formData.quantity || 0) > 0 && currentQuoteRate) ? "grid-rows-[1fr] opacity-100 pointer-events-auto" : "grid-rows-[0fr] opacity-0 pointer-events-none"
                         )}
                       >
                         <div className="overflow-hidden">
                           <div className="pt-0.5">
-                            <p className="text-[10px] text-slate-500/80 px-1 font-medium">
-                              ≈ {formData.ticker === 'USDT'
-                                  ? <span className="tabular-nums">{formatCurrency((formData.quantity || 0) * (getCryptoRate(formData.ticker || "", 'rub', rates) || 0))}</span>
-                                  : <span className="tabular-nums">{(((formData.quantity || 0) * (getCryptoRate(formData.ticker || "", 'usd', rates) || 0)).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDT")}</span>
-                                } по текущему курсу
+                            <p className="text-[10px] text-slate-500/80 px-1 font-medium tabular-nums">
+                              {isUsdt ? (
+                                <>Сейчас: ≈ {formatCurrency((formData.quantity || 0) * (currentQuoteRate || 0))}</>
+                              ) : (
+                                <>
+                                  Сейчас: ≈{" "}
+                                  {formatCurrency(
+                                    (formData.quantity || 0) *
+                                      (currentRubQuoteRate || (currentQuoteRate || 0) * (liveUsdtRubRate || 0))
+                                  )}{" "}
+                                  ({formatCryptoRate((formData.quantity || 0) * (currentQuoteRate || 0), { isUsdt: false, minFractionDigits: 2 })} USDT)
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>
@@ -363,9 +571,13 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     <div className="relative w-full group">
                       <DatePicker
                         selected={parseISOLocalDate(formData.purchaseDate)}
+                        maxDate={new Date()}
                         onChange={(date: Date | null) => {
+                          setFormError(null);
                           if (date) {
-                            setFormData(p => ({ ...p, purchaseDate: toISOLocalDate(date) }));
+                            const selectedIso = toISOLocalDate(date);
+                            const clampedIso = selectedIso > todayKey ? todayKey : selectedIso;
+                            setFormData(p => ({ ...p, purchaseDate: clampedIso }));
                             setIsPurchaseDateOpen(false);
                           } else {
                             setFormData(p => ({ ...p, purchaseDate: undefined }));
@@ -413,7 +625,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
 
                 <div className="space-y-2">
                   <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
-                    {formData.ticker?.trim().toUpperCase() === "USDT"
+                    {isUsdt
                       ? "Курс покупки, ₽ (Опционально)"
                       : "Курс покупки, USDT (Опционально)"}
                   </label>
@@ -427,8 +639,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                         const normalized = typed.replace(/\s+/g, "").replace(",", ".");
                         if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || typed === "") {
                           setPurchaseRateStr(typed);
+                          setFormError(null);
                           const parsed = typed.trim() === "" ? undefined : Number(normalized);
-                          if (parsed === undefined || !isNaN(parsed)) {
+                          if (parsed === undefined || Number.isFinite(parsed)) {
                             setFormData((prev) => ({
                               ...prev,
                               purchaseRate: parsed,
@@ -438,11 +651,13 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                       }}
                       className={cn("apple-input w-full tabular-nums text-sm", Boolean(purchaseRateStr) && "pr-9")}
                       placeholder={
-                        formData.ticker?.trim().toUpperCase() === "USDT"
-                          ? (formData.amount && formData.quantity && formData.quantity > 0
-                              ? `Авторасчет: ${(formData.amount / formData.quantity).toFixed(2)}`
-                              : "Например, 82.48")
-                          : "Например, 78 634.6"
+                        resolvedAutoRate.status === "loading"
+                          ? "Загрузка исторического курса..."
+                          : autoPurchaseRate !== null
+                            ? `${resolvedAutoRate.isApproximate ? "Оценка: ≈ " : "Авторасчет: "}${formatCryptoRate(autoPurchaseRate, { isUsdt, minFractionDigits: 2 })}`
+                            : isUsdt
+                              ? "Например, 82,48"
+                              : "Например, 78 634,6"
                       }
                     />
                     {Boolean(purchaseRateStr) && (
@@ -450,6 +665,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                         <ClearButton
                           onClick={() => {
                             setPurchaseRateStr("");
+                            setFormError(null);
                             setFormData((prev) => ({ ...prev, purchaseRate: undefined }));
                           }}
                           title="Очистить курс покупки"
@@ -458,9 +674,31 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500/80 px-1">
-                    {formData.ticker?.trim().toUpperCase() === "USDT"
-                      ? "Если оставить пустым, рассчитывается автоматически из суммы и количества"
-                      : "Курс приобретения монеты в пересчете на USDT"}
+                    {Boolean(purchaseRateStr)
+                      ? "Задан вручную — авторасчёт отключён"
+                      : isUsdt
+                        ? "Если оставить пустым, рассчитывается автоматически из суммы и количества"
+                        : !tickerUpper
+                          ? "Курс приобретения монеты в пересчете на USDT"
+                          : resolvedAutoRate.status === "loading"
+                            ? `Загрузка исторического курса на ${formattedFormDate || "дату покупки"}...`
+                            : resolvedAutoRate.source === "amount"
+                              ? isHistoricalDate && formattedFormDate
+                                ? `Из вложенной суммы и количества по курсу USDT на ${formattedFormDate}`
+                                : "Из вложенной суммы и количества по текущему курсу USDT"
+                              : resolvedAutoRate.source === "amount_cbr"
+                                ? "Оценка из суммы и количества по курсу USD ЦБ РФ"
+                                : resolvedAutoRate.source === "amount_live"
+                                  ? "Оценка из суммы и количества по текущему курсу USDT"
+                                  : resolvedAutoRate.source === "historical"
+                                    ? `Рыночный курс 1 ${tickerUpper} на ${formattedFormDate || "дату покупки"}`
+                                    : resolvedAutoRate.source === "live"
+                                      ? resolvedAutoRate.isApproximate
+                                        ? `История недоступна — оценка по текущему курсу 1 ${tickerUpper}`
+                                        : `Рыночный курс 1 ${tickerUpper} на текущую дату`
+                                      : resolvedAutoRate.source === "future"
+                                        ? "Предварительная оценка по текущему курсу"
+                                        : "Курс не определён — укажите вручную или заполните сумму"}
                   </p>
                 </div>
 
@@ -481,6 +719,11 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   />
                 </div>
                 </div>
+                {formError && (
+                  <p className="px-6 pb-4 sm:px-8 text-xs font-medium text-rose-500 dark:text-rose-400">
+                    {formError}
+                  </p>
+                )}
               </div>
               <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
                 <button

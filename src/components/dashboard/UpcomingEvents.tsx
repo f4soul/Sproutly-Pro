@@ -1,5 +1,5 @@
 import React from "react";
-import { Calendar } from "lucide-react";
+import { ArrowRight, Calendar, CalendarCheck2, History } from "lucide-react";
 import { motion } from "motion/react";
 import { cn, formatCurrency } from "../../lib/utils";
 import { PrivacyBlur } from "../ui/PrivacyBlur";
@@ -17,9 +17,20 @@ interface UpcomingEvent {
 interface UpcomingEventsProps {
   events: UpcomingEvent[];
   isPrivate: boolean;
+  selectedYear?: number;
+  onSwitchToCurrentYear?: () => void;
 }
 
-export function UpcomingEvents({ events, isPrivate }: UpcomingEventsProps) {
+export function UpcomingEvents({
+  events,
+  isPrivate,
+  selectedYear,
+  onSwitchToCurrentYear,
+}: UpcomingEventsProps) {
+  const currentYear = new Date().getFullYear();
+  const displayYear = selectedYear ?? currentYear;
+  const isPastYear = displayYear < currentYear;
+
   const formatValPlain = (
     val: number,
     cur: string = "RUB",
@@ -37,9 +48,12 @@ export function UpcomingEvents({ events, isPrivate }: UpcomingEventsProps) {
   return (
     <motion.div
       whileHover={{ y: -4 }}
-      className="w-full apple-card p-6 flex flex-col min-h-[200px]"
+      className={cn(
+        "w-full apple-card p-6 flex flex-col",
+        events.length > 0 && "min-h-[200px]",
+      )}
     >
-      <div className="flex items-center justify-between mb-6">
+      <div className={cn("flex items-center justify-between", events.length > 0 ? "mb-6" : "mb-4")}>
         <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
           Ближайшие события
         </h3>
@@ -95,8 +109,30 @@ export function UpcomingEvents({ events, isPrivate }: UpcomingEventsProps) {
               </div>
             ))}
           </div>
+        ) : isPastYear ? (
+          <EmptyState
+            accent="neutral"
+            icon={<History className="w-5 h-5 stroke-[1.75]" />}
+            title={`События ${displayYear} года завершились`}
+            action={
+              onSwitchToCurrentYear ? (
+                <button
+                  type="button"
+                  onClick={onSwitchToCurrentYear}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider text-primary-600 dark:text-primary-300 bg-primary-500/10 hover:bg-primary-500/15 dark:bg-[#0a1633]/90 dark:hover:bg-[#0e1f47] border border-primary-500/30 hover:border-primary-500/50 dark:border-primary-400/30 dark:hover:border-primary-400/50 shadow-sm backdrop-blur-xl transition-all active:scale-95 cursor-pointer"
+                >
+                  К {currentYear} году
+                  <ArrowRight className="w-3 h-3 stroke-[2.5]" />
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
-          <EmptyState className="italic" />
+          <EmptyState
+            accent="deposit"
+            icon={<CalendarCheck2 className="w-5 h-5 stroke-[1.75]" />}
+            title="На горизонте всё спокойно"
+          />
         )}
       </div>
     </motion.div>

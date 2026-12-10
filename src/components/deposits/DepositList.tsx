@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useTransition, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Landmark, Plus, ChevronUp, ChevronDown, BarChart3, TrendingUp } from 'lucide-react';
+import { Landmark, Plus, ChevronUp, ChevronDown, BarChart3, TrendingUp, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence, useIsPresent } from 'motion/react';
 import { Deposit } from '../../types';
 import { db, syncWithFirebase } from '../../config/db';
@@ -9,7 +9,7 @@ import { calculateIncome, isDepositClosed, calculateIncomeByYears } from '../../
 import { SmartActionBar } from './SmartActionBar';
 import { DepositRow } from './DepositRow';
 import { DepositCard } from './DepositCard';
-import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { ConfirmActionModal } from '../ui/ConfirmActionModal';
 import { cn, formatCurrency } from '../../lib/utils';
 import { getExchangeRates, convertToRub, CurrencyRates } from '../../services/currency';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
@@ -674,8 +674,15 @@ export function DepositList({ deposits, selectedYear, isPrivate = false, isOuter
 
       <AnimatePresence>
         {depositToDelete && (
-          <DeleteConfirmModal 
-            deposit={depositToDelete}
+          <ConfirmActionModal
+            icon={<Trash2 className="w-6 h-6 text-rose-500 stroke-[1.5px]" />}
+            title="Удалить вклад?"
+            message={
+              <>
+                Вы уверены, что хотите удалить вклад в банке{' '}
+                <strong className="text-slate-950 dark:text-white">{depositToDelete.bank}</strong>? Восстановить запись можно будет в архиве.
+              </>
+            }
             onConfirm={confirmDelete}
             onCancel={() => setDepositToDelete(null)}
           />

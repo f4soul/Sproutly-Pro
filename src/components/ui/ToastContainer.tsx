@@ -44,7 +44,7 @@ export const ToastContainer = ({
   return (
     <div
       className={cn(
-        "fixed left-4 right-4 top-[calc(env(safe-area-inset-top)+5.5rem)] sm:left-auto sm:top-auto sm:bottom-4 sm:right-4 flex flex-col items-center sm:items-end gap-2 pointer-events-none",
+        "fixed left-4 right-4 top-[calc(env(safe-area-inset-top)+5.5rem)] bottom-4 sm:left-auto sm:top-4 sm:bottom-4 sm:right-4 sm:w-[28rem] sm:max-w-[calc(100vw-2rem)] flex flex-col justify-start items-center sm:justify-end sm:items-end gap-2 pointer-events-none",
         isLocked ? "z-[99995]" : "z-[9999]"
       )}
     >

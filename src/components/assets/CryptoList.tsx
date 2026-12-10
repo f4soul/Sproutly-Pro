@@ -1,17 +1,36 @@
 import { logger } from '../../lib/logger';
-import React, { useState, useMemo, useRef, Fragment } from "react";
+import React, { useState, useMemo } from "react";
 import { Plus, Edit3, Trash2, Bitcoin, ShieldAlert } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
-import { Dialog } from "@headlessui/react";
+import { AnimatePresence } from "motion/react";
 import { CryptoAsset } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
 import { auth } from "../../config/firebase";
 import { CryptoForm } from "./CryptoForm";
 import { CryptoLogo } from "./CryptoLogo";
-import { cn, formatCurrency, getPlural, parseISOLocalDate } from "../../lib/utils";
+import { cn, formatCurrency, getPlural, parseISOLocalDate, toISOLocalDate } from "../../lib/utils";
 import { PrivacyBlur } from "../ui/PrivacyBlur";
-import { getCryptoRates, getCachedCryptoRates, getCryptoRate, CryptoRates } from "../../services/crypto";
+import {
+  getCryptoRates,
+  getCachedCryptoRates,
+  getCryptoRate,
+  getCachedUsdtRubRateOnDate,
+  getUsdtRubRatesForDates,
+  getCachedCoinUsdtRateOnDate,
+  getCoinUsdtRatesForRequests,
+  CryptoRates,
+  UsdtRubRateInfo,
+  CoinUsdtRateInfo,
+} from "../../services/crypto";
+import {
+  classifyCryptoHistoryNeed,
+  extractLegacyPurchaseRate,
+  formatCryptoRate,
+  getPurchaseRateApproximateTooltip,
+  normalizePurchaseDateKey,
+  resolveCryptoPurchaseRate,
+} from "../../services/cryptoPurchaseRate";
 import { AssetStack } from "./stack/AssetStack";
+import { ConfirmActionModal } from "../ui/ConfirmActionModal";
 
 interface CryptoListProps {
   cryptoAssets: CryptoAsset[];
@@ -22,8 +41,11 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<CryptoAsset | undefined>();
   const [deletingAsset, setDeletingAsset] = useState<CryptoAsset | undefined>();
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const [rates, setRates] = useState<CryptoRates | null>(() => getCachedCryptoRates());
+  const [histUsdtRates, setHistUsdtRates] = useState<Record<string, UsdtRubRateInfo>>({});
+  const [histCoinRates, setHistCoinRates] = useState<Record<string, CoinUsdtRateInfo>>({});
+  const [settledUsdtDates, setSettledUsdtDates] = useState<Record<string, true>>({});
+  const [settledCoinKeys, setSettledCoinKeys] = useState<Record<string, true>>({});
 
   React.useEffect(() => {
     getCryptoRates().then((nextRates) => {
@@ -36,6 +58,105 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
   const activeAssets = useMemo(() => {
     return cryptoAssets ? cryptoAssets.filter((a) => !a.isArchived) : [];
   }, [cryptoAssets]);
+
+  React.useEffect(() => {
+    const todayKey = toISOLocalDate(new Date());
+    const coinRequests: { ticker: string; purchaseDate?: string }[] = [];
+    const usdtDateSet = new Set<string>();
+
+    activeAssets.forEach((asset) => {
+      const need = classifyCryptoHistoryNeed({
+        ticker: asset.ticker,
+        amount: asset.amount,
+        quantity: asset.quantity,
+        manualPurchaseRate: asset.purchaseRate,
+        comment: asset.comment,
+      });
+
+      if (need.needsUsdtRubHistory) {
+        const dk = normalizePurchaseDateKey(asset.purchaseDate) || todayKey;
+        usdtDateSet.add(dk);
+      }
+
+      if (need.needsCoinHistory) {
+        coinRequests.push({
+          ticker: asset.ticker,
+          purchaseDate: asset.purchaseDate,
+        });
+      }
+    });
+
+    let cancelled = false;
+
+    if (coinRequests.length > 0) {
+      const coinResultKeys = coinRequests.map((req) => {
+        const t = (req.ticker || '').trim().toUpperCase();
+        const rawDate = req.purchaseDate?.trim() || '';
+        return `${t}_${rawDate}`;
+      });
+
+      getCoinUsdtRatesForRequests(coinRequests, rates)
+        .then((resolvedCoins) => {
+          if (!cancelled) {
+            if (Object.keys(resolvedCoins).length > 0) {
+              setHistCoinRates((prev) => ({ ...prev, ...resolvedCoins }));
+            }
+            setSettledCoinKeys((prev) => {
+              const next = { ...prev };
+              coinResultKeys.forEach((k) => {
+                next[k] = true;
+              });
+              return next;
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSettledCoinKeys((prev) => {
+              const next = { ...prev };
+              coinResultKeys.forEach((k) => {
+                next[k] = true;
+              });
+              return next;
+            });
+          }
+        });
+    }
+
+    const usdtHistDates = Array.from(usdtDateSet);
+    if (usdtHistDates.length > 0) {
+      getUsdtRubRatesForDates(usdtHistDates, rates)
+        .then((resolved) => {
+          if (!cancelled) {
+            if (Object.keys(resolved).length > 0) {
+              setHistUsdtRates((prev) => ({ ...prev, ...resolved }));
+            }
+            setSettledUsdtDates((prev) => {
+              const next = { ...prev };
+              usdtHistDates.forEach((dk) => {
+                next[dk] = true;
+              });
+              return next;
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSettledUsdtDates((prev) => {
+              const next = { ...prev };
+              usdtHistDates.forEach((dk) => {
+                next[dk] = true;
+              });
+              return next;
+            });
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAssets, rates]);
 
   const stats = useMemo(() => {
     let totalContributed = 0;
@@ -208,19 +329,13 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                 const hasDynamics = Boolean(currentRate);
                 const cleanTotalQuantity = Number(totalQuantity.toFixed(8));
 
-                const formatUsdtValue = (val: number) =>
-                  val.toLocaleString('ru-RU', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: val < 1 ? 4 : 2,
-                  });
-
                 const marketRateLabel = currentRate
                   ? ticker.trim().toUpperCase() === 'USDT'
                     ? `${currentRate.toFixed(2)} ₽`
                     : (() => {
                         const usdRate = getCryptoRate(ticker, 'usd', rates);
                         return usdRate
-                          ? `${formatUsdtValue(usdRate)} USDT`
+                          ? `${formatCryptoRate(usdRate, { isUsdt: false })} USDT`
                           : formatCurrency(currentRate, 'RUB');
                       })()
                   : null;
@@ -303,7 +418,7 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                 const tickerUpper = asset.ticker.trim().toUpperCase();
                 const isUsdt = tickerUpper === 'USDT';
                 const contributedRub = asset.amount;
-                const liveRateRub = getCryptoRate(asset.ticker, 'rub', rates);
+                const liveRateRub = getCryptoRate(tickerUpper, 'rub', rates);
                 const currentRub = liveRateRub ? asset.quantity * liveRateRub : (asset.currentValue ?? asset.amount);
                 const hasDynamics = Boolean(liveRateRub);
                 
@@ -316,40 +431,65 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                   ? `${String(parsedPurchaseDate.getDate()).padStart(2, "0")}.${String(parsedPurchaseDate.getMonth() + 1).padStart(2, "0")}.${parsedPurchaseDate.getFullYear()}`
                   : null;
 
-                // Извлекаем курс покупки из штатного поля purchaseRate либо из legacy-комментария вида «Курс покупки: 78 634.6»
-                let extractedLegacyRate: number | undefined;
-                let cleanComment = asset.comment || "";
-                if (cleanComment) {
-                  const match = cleanComment.match(/курс\s*покупки\s*[:\-—]?\s*([0-9]+(?:[\s.,][0-9]+)*)/i);
-                  if (match) {
-                    const parsed = Number(match[1].replace(/\s+/g, "").replace(",", "."));
-                    if (!isNaN(parsed) && parsed > 0) {
-                      extractedLegacyRate = parsed;
-                      cleanComment = cleanComment
-                        .replace(match[0], "")
-                        .replace(/^[\s,;•\-—]+|[\s,;•\-—]+$/g, "")
-                        .trim();
-                    }
-                  }
-                }
+                const { cleanComment } = extractLegacyPurchaseRate(asset.comment);
 
-                const formatUsdtValue = (val: number) =>
-                  val.toLocaleString('ru-RU', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: val < 1 ? 4 : 2,
-                  });
+                const todayKey = toISOLocalDate(new Date());
+                const rawDate = asset.purchaseDate?.trim() || '';
+                const usdtDateKey = normalizePurchaseDateKey(asset.purchaseDate) || todayKey;
+                const coinRateKey = `${tickerUpper}_${rawDate}`;
 
-                const effectivePurchaseRate =
-                  asset.purchaseRate && asset.purchaseRate > 0
-                    ? asset.purchaseRate
-                    : extractedLegacyRate && extractedLegacyRate > 0
-                      ? extractedLegacyRate
-                      : isUsdt && asset.quantity > 0 && asset.amount > 0
-                        ? asset.amount / asset.quantity
-                        : undefined;
+                const historyNeed = classifyCryptoHistoryNeed({
+                  ticker: asset.ticker,
+                  amount: asset.amount,
+                  quantity: asset.quantity,
+                  manualPurchaseRate: asset.purchaseRate,
+                  comment: asset.comment,
+                });
+
+                const syncUsdtRubInfo = historyNeed.needsUsdtRubHistory
+                  ? getCachedUsdtRubRateOnDate(asset.purchaseDate, rates, {
+                      allowLiveFallbackForPast: false,
+                    })
+                  : null;
+                const resolvedUsdtRubInfo =
+                  syncUsdtRubInfo ?? (usdtDateKey ? histUsdtRates[usdtDateKey] : undefined) ?? null;
+                const isUsdtRubLoading =
+                  historyNeed.needsUsdtRubHistory &&
+                  !resolvedUsdtRubInfo &&
+                  !settledUsdtDates[usdtDateKey];
+
+                const syncCoinUsdtInfo = historyNeed.needsCoinHistory
+                  ? getCachedCoinUsdtRateOnDate(tickerUpper, asset.purchaseDate, rates, {
+                      allowLiveFallbackForPast: false,
+                    })
+                  : null;
+                const resolvedCoinUsdtInfo =
+                  syncCoinUsdtInfo ?? histCoinRates[coinRateKey] ?? null;
+                const isCoinUsdtLoading =
+                  historyNeed.needsCoinHistory &&
+                  !resolvedCoinUsdtInfo &&
+                  !settledCoinKeys[coinRateKey];
+
+                const resolvedPurchase = resolveCryptoPurchaseRate({
+                  ticker: asset.ticker,
+                  amount: asset.amount,
+                  quantity: asset.quantity,
+                  purchaseDate: asset.purchaseDate,
+                  todayDateKey: todayKey,
+                  manualPurchaseRate: asset.purchaseRate,
+                  comment: asset.comment,
+                  usdtRubRate: resolvedUsdtRubInfo,
+                  usdtRubLoading: isUsdtRubLoading,
+                  coinUsdtRate: resolvedCoinUsdtInfo,
+                  coinUsdtLoading: isCoinUsdtLoading,
+                });
+
+                const effectivePurchaseRate = resolvedPurchase.rate ?? undefined;
+                const approxPrefix = resolvedPurchase.isApproximate ? '≈ ' : '';
+                const approxTooltip = getPurchaseRateApproximateTooltip(resolvedPurchase.source);
 
                 const showMarketRate = group.length === 1 && Boolean(liveRateRub);
-                const liveUsdRate = !isUsdt ? getCryptoRate(asset.ticker, 'usd', rates) : null;
+                const liveUsdRate = !isUsdt ? getCryptoRate(tickerUpper, 'usd', rates) : null;
 
                 // Форматирование строк курсов:
                 // - Для USDT: оба курса в ₽ (Покупка: 82.48 ₽ • Курс: 80.24 ₽)
@@ -358,21 +498,21 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                   effectivePurchaseRate !== undefined
                     ? isUsdt
                       ? `${effectivePurchaseRate.toFixed(2)} ₽`
-                      : formatUsdtValue(effectivePurchaseRate)
+                      : `${approxPrefix}${formatCryptoRate(effectivePurchaseRate, { isUsdt: false })}`
                     : null;
 
                 const purchaseRateStandaloneLabel =
                   effectivePurchaseRate !== undefined
                     ? isUsdt
                       ? `${effectivePurchaseRate.toFixed(2)} ₽`
-                      : `${formatUsdtValue(effectivePurchaseRate)} USDT`
+                      : `${approxPrefix}${formatCryptoRate(effectivePurchaseRate, { isUsdt: false })} USDT`
                     : null;
 
                 const marketRateStandaloneLabel = showMarketRate
                   ? isUsdt && liveRateRub
                     ? `${liveRateRub.toFixed(2)} ₽`
                     : liveUsdRate
-                      ? `${formatUsdtValue(liveUsdRate)} USDT`
+                      ? `${formatCryptoRate(liveUsdRate, { isUsdt: false })} USDT`
                       : null
                   : null;
 
@@ -452,12 +592,33 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                           </PrivacyBlur>
                         </div>
                         
-                        {(purchaseRateStandaloneLabel || marketRateStandaloneLabel) && (
+                        {(resolvedPurchase.status === 'loading' || purchaseRateStandaloneLabel || marketRateStandaloneLabel || resolvedPurchase.status === 'unavailable') && (
                           <div className="flex items-center gap-1.5 text-[10px] font-bold leading-none whitespace-nowrap">
-                            {purchaseRateNumStr && marketRateStandaloneLabel ? (
+                            {resolvedPurchase.status === 'loading' ? (
+                              <>
+                                <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">
+                                  Покупка:
+                                </span>
+                                <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500 animate-pulse">
+                                  Загрузка...
+                                </span>
+                                {marketRateStandaloneLabel && (
+                                  <>
+                                    <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-0.5 shrink-0" />
+                                    <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">Курс:</span>
+                                    <span className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums">
+                                      {marketRateStandaloneLabel}
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            ) : purchaseRateNumStr && marketRateStandaloneLabel ? (
                               <>
                                 <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">Покупка:</span>
-                                <span className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums">
+                                <span
+                                  className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums"
+                                  title={approxTooltip}
+                                >
                                   {purchaseRateNumStr}
                                 </span>
                                 <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-0.5 shrink-0" />
@@ -469,17 +630,24 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
                             ) : purchaseRateStandaloneLabel ? (
                               <>
                                 <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">Курс покупки:</span>
-                                <span className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums">
+                                <span
+                                  className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums"
+                                  title={approxTooltip}
+                                >
                                   {purchaseRateStandaloneLabel}
                                 </span>
                               </>
-                            ) : (
+                            ) : marketRateStandaloneLabel ? (
                               <>
                                 <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">Курс:</span>
                                 <span className="inline-flex items-center leading-none text-slate-500 dark:text-slate-400 tabular-nums">
                                   {marketRateStandaloneLabel}
                                 </span>
                               </>
+                            ) : (
+                              <span className="inline-flex items-center leading-none text-slate-400 dark:text-slate-500">
+                                Курс не определён
+                              </span>
                             )}
                           </div>
                         )}
@@ -529,7 +697,7 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
           </div>
         )}
       </div>
-      ), [groupedAssets, activeAssets.length, rates, isPrivate])}
+      ), [groupedAssets, activeAssets.length, rates, histUsdtRates, histCoinRates, settledUsdtDates, settledCoinKeys, isPrivate])}
 
       <AnimatePresence>
         {isFormOpen && (
@@ -545,61 +713,17 @@ export function CryptoList({ cryptoAssets, isPrivate = false }: CryptoListProps)
 
       <AnimatePresence>
         {deletingAsset && (
-          <Dialog
-            as="div"
-            className="relative z-[9999]"
-            open={true}
-            onClose={() => setDeletingAsset(undefined)}
-            initialFocus={cancelDeleteRef}
-            static
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="fixed inset-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/85 backdrop-blur-sm"
-              aria-hidden="true"
-            />
-            <div className="fixed inset-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none">
-              <Dialog.Panel as={Fragment}>
-                <motion.div
-                  initial={{ opacity: 0, y: 48, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 32, scale: 0.98, transition: { duration: 0.18, ease: "easeInOut" } }}
-                  transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-                  className="bg-white dark:bg-[#0B0F19] rounded-t-[2rem] sm:rounded-[2.5rem] shadow-[0_24px_60px_rgba(37,99,235,0.06)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.8)] border border-slate-200/60 dark:border-white/[0.08] flex flex-col pointer-events-auto px-6 pt-6 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] sm:p-8 max-w-sm w-full transform-gpu will-change-[transform,opacity]"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-rose-500/10 flex items-center justify-center mb-6 self-center">
-                    <Trash2 className="w-6 h-6 text-rose-500 stroke-[1.5px]" />
-                  </div>
-                  <h3 className="text-xl font-bold text-slate-950 dark:text-white mb-2 tracking-tight text-center">
-                    Удалить актив?
-                  </h3>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed text-center">
-                    Вы уверены, что хотите навсегда удалить актив «<strong className="text-slate-950 dark:text-white">{deletingAsset.ticker}</strong>»? Это действие нельзя отменить.
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                    <button
-                      ref={cancelDeleteRef}
-                      type="button"
-                      onClick={() => setDeletingAsset(undefined)}
-                      className="flex-1 px-4 py-3 rounded-2xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold transition-all border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm text-sm uppercase tracking-wide flex items-center justify-center cursor-pointer"
-                    >
-                      Отмена
-                    </button>
-                    <button
-                      type="button"
-                      onClick={confirmDelete}
-                      className="flex-1 px-4 py-3 rounded-2xl bg-rose-500 hover:bg-rose-600 active:scale-95 text-white font-bold transition-all shadow-[0_4px_16px_rgba(244,63,94,0.3)] hover:shadow-[0_4px_20px_rgba(244,63,94,0.4)] flex items-center justify-center text-sm uppercase tracking-wide cursor-pointer"
-                    >
-                      Удалить
-                    </button>
-                  </div>
-                </motion.div>
-              </Dialog.Panel>
-            </div>
-          </Dialog>
+          <ConfirmActionModal
+            icon={<Trash2 className="w-6 h-6 text-rose-500 stroke-[1.5px]" />}
+            title="Удалить актив?"
+            message={
+              <>
+                Вы уверены, что хотите навсегда удалить актив «<strong className="text-slate-950 dark:text-white">{deletingAsset.ticker}</strong>»? Это действие нельзя отменить.
+              </>
+            }
+            onConfirm={confirmDelete}
+            onCancel={() => setDeletingAsset(undefined)}
+          />
         )}
       </AnimatePresence>
     </div>
