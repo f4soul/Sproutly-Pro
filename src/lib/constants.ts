@@ -39,13 +39,40 @@ export const DEFAULT_TAX_BRACKETS: Record<number, TaxBracket[]> = {
   ]
 };
 
+/**
+ * Returns a fresh copy of the official statutory RF NDFL progressive scale (ст. 224 НК РФ) for a given year.
+ * - <= 2024: 2-tier scale (13% up to 5M, 15% above 5M)
+ * - >= 2025: 5-tier scale (13% / 15% / 18% / 20% / 22%)
+ */
+export function getOfficialTaxBrackets(year: number): TaxBracket[] {
+  const source = year <= 2024 ? DEFAULT_TAX_BRACKETS[2024] : (DEFAULT_TAX_BRACKETS[year] || DEFAULT_TAX_BRACKETS[2026]);
+  return source.map((b) => ({ ...b }));
+}
+
 export type AssetTabId = 'cash' | 'investments' | 'crypto';
 
 export const DEFAULT_ASSET_TAB_ORDER: AssetTabId[] = ['cash', 'investments', 'crypto'];
 
 export function getAssetTabOrder(stored?: AssetTabId[]): AssetTabId[] {
   if (!stored || stored.length === 0) return DEFAULT_ASSET_TAB_ORDER;
-  const valid = stored.filter((t): t is AssetTabId => DEFAULT_ASSET_TAB_ORDER.includes(t));
+  const valid = Array.from(
+    new Set(stored.filter((t): t is AssetTabId => DEFAULT_ASSET_TAB_ORDER.includes(t)))
+  );
   const missing = DEFAULT_ASSET_TAB_ORDER.filter(t => !valid.includes(t));
   return [...valid, ...missing];
+}
+
+export function toggleAssetTabVisibility(
+  tab: AssetTabId,
+  hiddenTabs: AssetTabId[],
+  hasActiveAssets: boolean
+): AssetTabId[] | null {
+  const isCurrentlyHidden = hiddenTabs.includes(tab);
+  if (!isCurrentlyHidden && hasActiveAssets) {
+    return null;
+  }
+  if (isCurrentlyHidden) {
+    return hiddenTabs.filter((t) => t !== tab);
+  }
+  return [...hiddenTabs, tab];
 }

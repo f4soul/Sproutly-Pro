@@ -5,7 +5,7 @@ import { cn } from '../../../lib/utils';
 import { useSettings } from '../../../context/SettingsContext';
 import { useAssets } from '../../../context/AssetsContext';
 import { db, syncWithFirebase } from '../../../config/db';
-import { getAssetTabOrder, AssetTabId } from '../../../lib/constants';
+import { getAssetTabOrder, toggleAssetTabVisibility, AssetTabId } from '../../../lib/constants';
 
 const ASSET_TAB_META: Record<AssetTabId, {
   label: string;
@@ -101,19 +101,11 @@ export function AssetTabsSettings() {
     syncWithFirebase();
   };
 
-  const handleToggleTab = async (tab: 'cash' | 'investments' | 'crypto') => {
-    if (!hiddenTabs.includes(tab)) {
-      if (tab === 'cash' && hasCash) return;
-      if (tab === 'investments' && hasInvestments) return;
-      if (tab === 'crypto' && hasCrypto) return;
-    }
-
-    let newHidden = [...hiddenTabs];
-    if (newHidden.includes(tab)) {
-      newHidden = newHidden.filter(t => t !== tab);
-    } else {
-      newHidden.push(tab);
-    }
+  const handleToggleTab = async (tab: AssetTabId) => {
+    const hasActiveAssets =
+      tab === 'cash' ? hasCash : tab === 'investments' ? hasInvestments : hasCrypto;
+    const newHidden = toggleAssetTabVisibility(tab, hiddenTabs, hasActiveAssets);
+    if (newHidden === null) return;
 
     const newSettings = { ...appSettings, hiddenAssetTabs: newHidden, updatedAt: Date.now() };
     await db.appSettings.put(newSettings);

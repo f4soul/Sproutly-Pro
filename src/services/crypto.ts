@@ -31,34 +31,36 @@ let histUsdtCache: HistoricalUsdtCache = { byDate: {} };
 let inFlightChartPromise: Promise<void> | null = null;
 const inFlightCbrDatePromises: Record<string, Promise<UsdtRubRateInfo | null>> = {};
 
-const COINGECKO_API_KEY = import.meta.env.VITE_COINGECKO_API_KEY as string | undefined;
+const COINGECKO_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_COINGECKO_API_KEY;
 
-try {
-  const storedRates = localStorage.getItem('coingecko_cached_rates');
-  const storedTime = localStorage.getItem('coingecko_fetch_time');
-  if (storedRates) {
-    cachedCryptoRates = JSON.parse(storedRates);
-  }
-  if (storedTime) {
-    lastCryptoFetchTime = Number(storedTime) || 0;
-  }
-} catch (e) {
-  logger.error('Failed to load cached crypto rates from localStorage:', e);
-}
-
-try {
-  const storedHist = localStorage.getItem(HIST_USDT_CACHE_KEY);
-  if (storedHist) {
-    const parsed = JSON.parse(storedHist);
-    if (parsed && typeof parsed === 'object' && parsed.byDate && typeof parsed.byDate === 'object') {
-      histUsdtCache = {
-        chartFetchedAt: typeof parsed.chartFetchedAt === 'number' ? parsed.chartFetchedAt : undefined,
-        byDate: parsed.byDate,
-      };
+if (typeof localStorage !== 'undefined') {
+  try {
+    const storedRates = localStorage.getItem('coingecko_cached_rates');
+    const storedTime = localStorage.getItem('coingecko_fetch_time');
+    if (storedRates) {
+      cachedCryptoRates = JSON.parse(storedRates);
     }
+    if (storedTime) {
+      lastCryptoFetchTime = Number(storedTime) || 0;
+    }
+  } catch (e) {
+    logger.error('Failed to load cached crypto rates from localStorage:', e);
   }
-} catch (e) {
-  logger.error('Failed to load cached historical USDT/RUB rates from localStorage:', e);
+
+  try {
+    const storedHist = localStorage.getItem(HIST_USDT_CACHE_KEY);
+    if (storedHist) {
+      const parsed = JSON.parse(storedHist);
+      if (parsed && typeof parsed === 'object' && parsed.byDate && typeof parsed.byDate === 'object') {
+        histUsdtCache = {
+          chartFetchedAt: typeof parsed.chartFetchedAt === 'number' ? parsed.chartFetchedAt : undefined,
+          byDate: parsed.byDate,
+        };
+      }
+    }
+  } catch (e) {
+    logger.error('Failed to load cached historical USDT/RUB rates from localStorage:', e);
+  }
 }
 
 function saveHistUsdtCache() {
@@ -90,17 +92,18 @@ export function getCachedCryptoRates(): CryptoRates | null {
   return cachedCryptoRates;
 }
 
-export async function getCryptoRates(): Promise<CryptoRates | null> {
+export async function getCryptoRates(options?: { forceRefresh?: boolean }): Promise<CryptoRates | null> {
   const now = Date.now();
   const isSameDay = new Date(lastCryptoFetchTime).toDateString() === new Date().toDateString();
   const targetTickers = Object.keys(TICKER_TO_COINGECKO);
   const hasAllTickers = cachedCryptoRates && targetTickers.every(t => Boolean(cachedCryptoRates![t]?.rub && cachedCryptoRates![t].rub > 0));
 
-  if (cachedCryptoRates && hasAllTickers && isSameDay && now - lastCryptoFetchTime < CRYPTO_CACHE_DURATION) {
+  if (!options?.forceRefresh && cachedCryptoRates && hasAllTickers && isSameDay && now - lastCryptoFetchTime < CRYPTO_CACHE_DURATION) {
     return cachedCryptoRates;
   }
 
   let rates: CryptoRates = {};
+  let fetchedRealQuote = false;
 
   // 1. CoinGecko (Primary) - Fetch all tickers with direct RUB conversion
   try {
@@ -129,11 +132,12 @@ export async function getCryptoRates(): Promise<CryptoRates | null> {
       const data = await res.json();
       for (const ticker of targetTickers) {
         const id = TICKER_TO_COINGECKO[ticker];
-        if (data[id]) {
+        if (data[id] && typeof data[id].rub === 'number' && data[id].rub > 0) {
           rates[ticker] = {
             usd: data[id].usd,
             rub: data[id].rub
           };
+          fetchedRealQuote = true;
         }
       }
     }
@@ -170,7 +174,10 @@ export async function getCryptoRates(): Promise<CryptoRates | null> {
           const data = await res.json();
           if (data.retCode === 0 && data.result?.list?.[0]?.lastPrice) {
             const usdPrice = parseFloat(data.result.list[0].lastPrice);
-            rates[ticker] = { usd: usdPrice, rub: convertToRub(usdPrice, 'USD', currencyRates) };
+            if (Number.isFinite(usdPrice) && usdPrice > 0) {
+              rates[ticker] = { usd: usdPrice, rub: convertToRub(usdPrice, 'USD', currencyRates) };
+              fetchedRealQuote = true;
+            }
           }
         } catch (e) {
           // Silently ignore individual Bybit fetch failures
@@ -182,8 +189,8 @@ export async function getCryptoRates(): Promise<CryptoRates | null> {
     }
   }
 
-  // Consider it a success if we fetched at least one real rate (more than just fallback USDT)
-  if (Object.keys(rates).length > 0) {
+  // Only update persistent cache if at least one real market quote was fetched
+  if (fetchedRealQuote && Object.keys(rates).length > 0) {
     cachedCryptoRates = rates;
     lastCryptoFetchTime = now;
     
@@ -196,13 +203,16 @@ export async function getCryptoRates(): Promise<CryptoRates | null> {
     return rates;
   }
 
-  return cachedCryptoRates || rates;
+  return cachedCryptoRates;
 }
 
 export function getCryptoRate(ticker: string, currency: 'usd' | 'rub', rates: CryptoRates | null): number | null {
   const activeRates = rates || cachedCryptoRates;
-  if (activeRates && activeRates[ticker]) {
-    return activeRates[ticker][currency];
+  if (!activeRates || !ticker) return null;
+  const normalizedTicker = ticker.trim().toUpperCase();
+  const entry = activeRates[normalizedTicker] || activeRates[ticker];
+  if (entry && typeof entry[currency] === 'number' && Number.isFinite(entry[currency])) {
+    return entry[currency];
   }
   return null;
 }
@@ -497,16 +507,18 @@ let histCoinUsdtCache: HistoricalCoinUsdtCache = { byTicker: {} };
 const inFlightBybitPromises: Record<string, Promise<void>> = {};
 const inFlightCgUsdPromises: Record<string, Promise<void>> = {};
 
-try {
-  const storedCoinHist = localStorage.getItem(HIST_COIN_USDT_CACHE_KEY);
-  if (storedCoinHist) {
-    const parsed = JSON.parse(storedCoinHist);
-    if (parsed && typeof parsed === 'object' && parsed.byTicker && typeof parsed.byTicker === 'object') {
-      histCoinUsdtCache = { byTicker: parsed.byTicker };
+if (typeof localStorage !== 'undefined') {
+  try {
+    const storedCoinHist = localStorage.getItem(HIST_COIN_USDT_CACHE_KEY);
+    if (storedCoinHist) {
+      const parsed = JSON.parse(storedCoinHist);
+      if (parsed && typeof parsed === 'object' && parsed.byTicker && typeof parsed.byTicker === 'object') {
+        histCoinUsdtCache = { byTicker: parsed.byTicker };
+      }
     }
+  } catch (e) {
+    logger.error('Failed to load cached historical coin/USDT rates from localStorage:', e);
   }
-} catch (e) {
-  logger.error('Failed to load cached historical coin/USDT rates from localStorage:', e);
 }
 
 function saveHistCoinUsdtCache() {

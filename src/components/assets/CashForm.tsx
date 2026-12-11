@@ -1,5 +1,5 @@
 import { logger } from '../../lib/logger';
-import React, { useState, Fragment, useEffect, useRef } from "react";
+import React, { useState, Fragment, useEffect, useRef, useId } from "react";
 import { Dialog, Listbox } from "@headlessui/react";
 import { Vault, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide-react";
 import { CashAsset } from "../../types";
@@ -25,6 +25,7 @@ interface CashFormProps {
 }
 
 export function CashForm({ onClose, assetToEdit }: CashFormProps) {
+  const fieldId = useId();
   const { safeClose, isSubmitting } = useSafeModalClose(onClose);
   const currencyButtonRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
@@ -35,12 +36,13 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
       currency: "RUB",
       comment: "",
       exchangeRateOnOpen: undefined,
-      purchaseDate: new Date().toISOString().split('T')[0],
+      purchaseDate: toISOLocalDate(new Date()),
     },
   );
 
   const [rates, setRates] = useState<CurrencyRates | null>(() => getCachedExchangeRates());
   const [isPurchaseDateOpen, setIsPurchaseDateOpen] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     getExchangeRates().then((nextRates) => {
@@ -62,8 +64,26 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.amount) {
-      alert("Укажите сумму актива");
+    setFormError(null);
+
+    if (
+      typeof formData.amount !== "number" ||
+      !Number.isFinite(formData.amount) ||
+      formData.amount <= 0
+    ) {
+      setFormError("Укажите сумму актива больше нуля");
+      return;
+    }
+
+    const currency = formData.currency || "RUB";
+    if (
+      currency !== "RUB" &&
+      exchangeRateOnOpenStr.trim() !== "" &&
+      (typeof formData.exchangeRateOnOpen !== "number" ||
+        !Number.isFinite(formData.exchangeRateOnOpen) ||
+        formData.exchangeRateOnOpen <= 0)
+    ) {
+      setFormError("Укажите корректный курс ЦБ на дату фиксации");
       return;
     }
 
@@ -71,7 +91,9 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
       try {
         const dataToSave = {
           ...formData,
-          name: formData.currency || "RUB",
+          currency,
+          exchangeRateOnOpen: currency === "RUB" ? undefined : formData.exchangeRateOnOpen,
+          name: currency,
           userId: auth.currentUser?.uid || "local",
           updatedAt: Date.now()
         } as CashAsset;
@@ -85,7 +107,7 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
         syncWithFirebase().catch(logger.error);
       } catch (err) {
         logger.error("Error saving cash asset:", err);
-        alert("Ошибка при сохранении");
+        setFormError("Не удалось сохранить актив. Попробуйте еще раз.");
         throw err;
       }
     });
@@ -132,11 +154,12 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
               <div ref={modalBodyRef} className="shrink min-h-0 overflow-y-auto overscroll-contain custom-scrollbar [scrollbar-gutter:stable] relative">
                 <div className="p-6 sm:p-8 flex flex-col gap-6 flex-shrink-0">
                 <div className="space-y-2 relative z-20">
-                <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                <label htmlFor={`${fieldId}-purchase-date`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                   Дата
                 </label>
                 <div className="relative w-full group">
                   <DatePicker
+                    id={`${fieldId}-purchase-date`}
                     selected={parseISOLocalDate(formData.purchaseDate)}
                     onChange={(date: Date | null) => {
                       if (date) {
@@ -177,7 +200,7 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                   <button
                     type="button"
                     onClick={() => setIsPurchaseDateOpen(!isPurchaseDateOpen)}
-                    className="datepicker-toggle-btn-purchase absolute right-3 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-amber-500 transition-colors rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 active:scale-90 cursor-pointer z-20 flex items-center justify-center"
+                    className="datepicker-toggle-btn-purchase absolute right-3 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-cash-500 transition-colors rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 active:scale-90 cursor-pointer z-20 flex items-center justify-center"
                     title="Выбрать дату"
                   >
                     <CalendarIcon className="w-4 h-4 stroke-[1.5px]" />
@@ -194,21 +217,27 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                 >
                 {({ open }) => (
                 <div className={cn("space-y-2 relative", open ? "z-[60]" : "z-30")}>
-                  <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-amount`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                     Сумма
                   </label>
                   <div className="relative">
                   <input
+                    id={`${fieldId}-amount`}
                     required
                     type="text"
                     inputMode="decimal"
                     value={amountStr}
                     onChange={(e) => {
                       const val = e.target.value.replace(",", ".");
-                      if (/^[0-9]*[.,]?[0-9]*$/.test(val) || val === "") {
+                      if (/^[0-9]*[.]?[0-9]*$/.test(val) || val === "") {
                         setAmountStr(val);
-                        const parsed = val === "" ? 0 : Number(val);
-                        if (!isNaN(parsed)) {
+                        setFormError(null);
+                        if (val === "" || val === ".") {
+                          setFormData((prev) => ({ ...prev, amount: 0 }));
+                          return;
+                        }
+                        const parsed = Number(val);
+                        if (Number.isFinite(parsed)) {
                           setFormData((prev) => ({
                             ...prev,
                             amount: parsed,
@@ -249,7 +278,7 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                           </Listbox.Button>
                           <AnimatePresence>
                             {open && (
-                              <DropdownPortal targetRef={currencyButtonRef} align="right">
+                              <DropdownPortal targetRef={currencyButtonRef} align="right" isOpen={open}>
                               <Listbox.Options 
                                 as={motion.ul as any}
                                 static
@@ -272,7 +301,7 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                                       cn(
                                         "flex items-center gap-2.5 py-2.5 px-3 rounded-xl font-bold transition-all duration-200 cursor-pointer outline-none",
                                         active || selected
-                                          ? "bg-deposit-50 dark:bg-deposit-500/20 text-deposit-600 dark:text-deposit-400"
+                                          ? "bg-cash-50 dark:bg-cash-500/20 text-cash-600 dark:text-cash-400"
                                           : "text-slate-600 dark:text-slate-300",
                                       )
                                     }
@@ -283,7 +312,7 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                                           className={cn(
                                             "w-4 text-center shrink-0",
                                             selected
-                                              ? "text-deposit-500"
+                                              ? "text-cash-500"
                                               : "text-slate-400",
                                           )}
                                         >
@@ -328,11 +357,12 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                 >
                   <div className="overflow-hidden">
                     <div className="space-y-2">
-                      <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <label htmlFor={`${fieldId}-rate`} className="min-h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-snug">
                         Курс ЦБ на дату фиксации (₽)
                       </label>
                       <div className="relative">
                         <input
+                          id={`${fieldId}-rate`}
                           type="text"
                           inputMode="decimal"
                           value={exchangeRateOnOpenStr}
@@ -341,8 +371,16 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                             const normalized = typed.replace(",", ".");
                             if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || typed === "") {
                               setExchangeRateOnOpenStr(typed);
-                              const parsed = typed === "" ? undefined : Number(normalized);
-                              if (parsed === undefined || !isNaN(parsed)) {
+                              setFormError(null);
+                              if (typed === "" || normalized === ".") {
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  exchangeRateOnOpen: undefined,
+                                }));
+                                return;
+                              }
+                              const parsed = Number(normalized);
+                              if (Number.isFinite(parsed)) {
                                 setFormData((prev) => ({
                                   ...prev,
                                   exchangeRateOnOpen: parsed,
@@ -376,10 +414,11 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                 </div>
               </div>
               <div className="space-y-2">
-                <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                <label htmlFor={`${fieldId}-comment`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                   Комментарий (Опционально)
                 </label>
                 <textarea
+                  id={`${fieldId}-comment`}
                   value={formData.comment || ""}
                   onChange={(e) =>
                     setFormData((prev) => ({
@@ -394,6 +433,11 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
 
                 </div>
               </div>
+              {formError && (
+                <p className="px-6 pb-3 sm:px-8 text-xs font-medium text-rose-500 dark:text-rose-400">
+                  {formError}
+                </p>
+              )}
               <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
                 <button
                   type="button"

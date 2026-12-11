@@ -75,7 +75,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
     });
 
     const taxableBase = Math.max(0, totalIncome - currentYearSettings.limit);
-    const tax = calculateTax(totalIncome, currentYearSettings.limit, currentYearSettings.ndflRate);
+    const tax = calculateTax(totalIncome, currentYearSettings.limit, currentYearSettings.ndflRate, selectedYear);
 
     const chartData = [
       { name: 'Льготный доход', value: Math.min(totalIncome, currentYearSettings.limit), color: '#14b8a6' },

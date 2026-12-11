@@ -159,3 +159,76 @@ test('calculateUnifiedFinance: splitIncome deposit allocates income by selected 
     includeDeposits: true
   }).depositsIncome)) < 2);
 });
+
+test('calculateUnifiedFinance: taxes deposit interest separately from salary progressive brackets (Art. 224.1.1 NK RF)', () => {
+  const highSalaryYearData: YearData = {
+    ...buildYearData(),
+    months: Array.from({ length: 12 }, () => ({
+      normDays: 20,
+      factDays: 20,
+      salary: 500_000 // 6_000_000/yr -> well into 18% salary bracket
+    }))
+  };
+  const brackets2026: Record<number, TaxBracket[]> = {
+    2026: [
+      { limit: 2_400_000, rate: 0.13, label: '13%' },
+      { limit: 5_000_000, rate: 0.15, label: '15%' },
+      { limit: 20_000_000, rate: 0.18, label: '18%' },
+      { limit: Infinity, rate: 0.22, label: '22%' }
+    ]
+  };
+  const salaryOnly = calculateUnifiedFinance({
+    selectedYear: 2026,
+    yearData: highSalaryYearData,
+    deposits: [deposit],
+    taxSettings: [{ year: 2026, limit: 50_000, ndflRate: 13 }],
+    taxBrackets: brackets2026,
+    includeDeposits: false
+  });
+  const combined = calculateUnifiedFinance({
+    selectedYear: 2026,
+    yearData: highSalaryYearData,
+    deposits: [deposit],
+    taxSettings: [{ year: 2026, limit: 50_000, ndflRate: 13 }],
+    taxBrackets: brackets2026,
+    includeDeposits: true
+  });
+
+  // Deposit interest (~100k - 50k limit = ~50k taxable) must be taxed at 13%, NOT pushed to 18% by 6M salary
+  const addedDepositTax = combined.totalTax - salaryOnly.totalTax;
+  assert.equal(addedDepositTax, Math.round(combined.taxableDepositIncome * 0.13));
+
+  // Salary deductions must NOT reduce deposit interest tax
+  const withHugeDeduction = calculateUnifiedFinance({
+    selectedYear: 2026,
+    yearData: {
+      ...buildYearData(),
+      months: Array.from({ length: 12 }, () => ({ normDays: 20, factDays: 20, salary: 10_000 })), // 120k salary
+      iisContribution: 400_000 // exceeds salary, leaves 0 salary tax
+    },
+    deposits: [deposit],
+    taxSettings: [{ year: 2026, limit: 50_000, ndflRate: 13 }],
+    taxBrackets: brackets2026,
+    includeDeposits: true
+  });
+  assert.equal(withHugeDeduction.totalTax, Math.round(withHugeDeduction.taxableDepositIncome * 0.13));
+
+  // Large deposit interest (> 2.4M taxable on its own) triggers 15% on passive excess independently of salary
+  const hugeDeposit: Deposit = {
+    ...deposit,
+    amount: 31_000_000,
+    rate: 10 // ~3.1M interest
+  };
+  const hugeCombined = calculateUnifiedFinance({
+    selectedYear: 2026,
+    yearData: undefined,
+    deposits: [hugeDeposit],
+    taxSettings: [{ year: 2026, limit: 100_000, ndflRate: 13 }],
+    taxBrackets: brackets2026,
+    includeDeposits: true
+  });
+  const excessOver24M = hugeCombined.taxableDepositIncome - 2_400_000;
+  assert.ok(excessOver24M > 0);
+  assert.equal(hugeCombined.totalTax, Math.round(2_400_000 * 0.13 + excessOver24M * 0.15));
+});
+

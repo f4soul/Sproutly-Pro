@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Info } from 'lucide-react';
 import { YearData, YearlyTotals, CalculatedMonth } from '../../types';
 import { QUARTERS } from '../../lib/constants';
+import { IncomeCalculationRow } from '../../lib/incomeCalculations';
 import { cn } from '../../lib/utils';
 import { QuarterRow } from './QuarterRow';
 import { AnnualBonusSection } from './AnnualBonusSection';
@@ -11,6 +12,7 @@ interface IncomeDesktopTableProps {
   yearKey: number;
   activeYearData: YearData;
   calculatedMonths: CalculatedMonth[];
+  incomeSchedule: IncomeCalculationRow;
   yearlyTotals: YearlyTotals;
   handleQuarterChange: (qIndex: number, field: 'bonusCoef' | 'bonusAmount', value: number) => void;
   handleMonthChange: (monthIndex: number, field: 'normDays' | 'factDays' | 'salary', value: number) => void;
@@ -24,6 +26,7 @@ export function IncomeDesktopTable({
   yearKey,
   activeYearData,
   calculatedMonths,
+  incomeSchedule,
   yearlyTotals,
   handleQuarterChange,
   handleMonthChange,
@@ -36,7 +39,6 @@ export function IncomeDesktopTable({
   
   const settings = activeYearData.v2.settings || { showQuarterly: true, showAnnual: true };
   const hasAnyBonusColumn = !!(settings.showQuarterly || settings.showMonthly || settings.showAnnual || settings.showExtraAnnual);
-  const colCount = 5 + (hasAnyBonusColumn ? 1 : 0) + activeYearData.v2.columns.length;
 
   return (
     <AnimatePresence mode="wait">
@@ -62,7 +64,7 @@ export function IncomeDesktopTable({
                       <span className="flex items-center justify-end gap-1.5 w-full">
                         Премия
                         {!!settings.showMonthly && (
-                          <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[9px] xl:text-[10px] font-bold bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400 border border-primary-100 dark:border-primary-500/20 leading-none">
+                          <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400 border border-primary-100 dark:border-primary-500/20 leading-none">
                             {settings.mainCalcType === 'percent' ? '%' : settings.mainCalcType === 'coef' ? 'Кф' : '₽'}
                           </span>
                         )}
@@ -105,6 +107,7 @@ export function IncomeDesktopTable({
                     activeYearData={activeYearData}
                     v2Data={activeYearData.v2!}
                     calculatedMonths={calculatedMonths}
+                    quarterKrd={incomeSchedule.quarterKrd[qIndex] ?? 1}
                     handleQuarterChange={handleQuarterChange}
                     handleMonthChange={handleMonthChange}
                     onValueChange={onValueChange}
@@ -114,18 +117,17 @@ export function IncomeDesktopTable({
                   />
                 ))}
 
-                {(settings.showAnnual || settings.showExtraAnnual) && (
-                  <AnnualBonusSection
-                    activeYearData={activeYearData}
-                    handleAnnualBonusChange={handleAnnualBonusChange}
-                    calculatedMonths={calculatedMonths}
-                    yearlyTotals={yearlyTotals}
-                    isPrivate={isPrivate}
-                    hasAnyBonusColumn={hasAnyBonusColumn}
-                    showAnnual={settings.showAnnual ?? true}
-                    showExtraAnnual={settings.showExtraAnnual ?? true}
-                  />
-                )}
+                <AnnualBonusSection
+                  activeYearData={activeYearData}
+                  handleAnnualBonusChange={handleAnnualBonusChange}
+                  calculatedMonths={calculatedMonths}
+                  incomeSchedule={incomeSchedule}
+                  yearlyTotals={yearlyTotals}
+                  isPrivate={isPrivate}
+                  hasAnyBonusColumn={hasAnyBonusColumn}
+                  showAnnual={settings.showAnnual ?? true}
+                  showExtraAnnual={settings.showExtraAnnual ?? true}
+                />
               </tbody>
             </table>
           </div>
@@ -134,3 +136,4 @@ export function IncomeDesktopTable({
     </AnimatePresence>
   );
 }
+

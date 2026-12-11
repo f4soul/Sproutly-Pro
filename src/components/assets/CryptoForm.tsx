@@ -1,5 +1,5 @@
 import { logger } from '../../lib/logger';
-import React, { useState, Fragment, useEffect, useRef } from "react";
+import React, { useState, Fragment, useEffect, useRef, useId } from "react";
 import { Dialog, Combobox, Transition } from "@headlessui/react";
 import { Bitcoin, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide-react";
 import { CryptoAsset } from "../../types";
@@ -47,6 +47,7 @@ interface CryptoFormProps {
 }
 
 export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
+  const fieldId = useId();
   const { safeClose, isSubmitting } = useSafeModalClose(onClose);
   const comboboxRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
@@ -404,12 +405,13 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     >
                     {({ open }) => (
                   <div className={cn("space-y-2 relative", open ? "z-[60]" : "z-30")}>
-                    <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <label htmlFor={`${fieldId}-ticker`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Тикер
                     </label>
                       <div ref={comboboxRef} className="relative">
                         <div className="relative w-full cursor-default overflow-hidden bg-transparent text-left focus:outline-none">
                           <Combobox.Input
+                            id={`${fieldId}-ticker`}
                             required
                             className="apple-input w-full pr-10 uppercase"
                             placeholder="USDT, BTC..."
@@ -463,7 +465,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     </Combobox>
 
                   <div className="space-y-2">
-                    <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <label htmlFor={`${fieldId}-quantity`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Количество
                     </label>
                     <div className="flex items-center h-[46px] rounded-ui border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 focus-within:ring-4 focus-within:ring-primary-500/10 focus-within:border-primary-500 dark:focus-within:border-primary-500 transition-all overflow-hidden">
@@ -476,6 +478,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                       <div className="w-px self-stretch bg-slate-200 dark:bg-slate-700/50" />
                       <div className="relative flex-1 h-full flex items-center">
                         <input
+                          id={`${fieldId}-quantity`}
                           required
                           type="text"
                           inputMode="decimal"
@@ -509,11 +512,12 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <label htmlFor={`${fieldId}-amount`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Вложено, ₽
                     </label>
                     <div className="relative">
                       <input
+                        id={`${fieldId}-amount`}
                         required
                         type="text"
                         inputMode="decimal"
@@ -565,11 +569,12 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   </div>
                   
                   <div className="space-y-2 relative z-20">
-                    <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <label htmlFor={`${fieldId}-purchase-date`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Дата покупки
                     </label>
                     <div className="relative w-full group">
                       <DatePicker
+                        id={`${fieldId}-purchase-date`}
                         selected={parseISOLocalDate(formData.purchaseDate)}
                         maxDate={new Date()}
                         onChange={(date: Date | null) => {
@@ -624,13 +629,14 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-purchase-rate`} className="min-h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-snug">
                     {isUsdt
                       ? "Курс покупки, ₽ (Опционально)"
                       : "Курс покупки, USDT (Опционально)"}
                   </label>
                   <div className="relative">
                     <input
+                      id={`${fieldId}-purchase-rate`}
                       type="text"
                       inputMode="decimal"
                       value={purchaseRateStr}
@@ -703,10 +709,11 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-comment`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                     Комментарий (Опционально)
                   </label>
                   <textarea
+                    id={`${fieldId}-comment`}
                     value={formData.comment || ""}
                     onChange={(e) =>
                       setFormData((prev) => ({

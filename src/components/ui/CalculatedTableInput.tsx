@@ -1,9 +1,10 @@
 import React, { Fragment, useState } from 'react';
 import { Dialog } from '@headlessui/react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Calculator, XCircle } from 'lucide-react';
+import { X, Calculator, XCircle, Save } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { formatCurrency } from '../../lib/taxCalculator';
+import { useModalScrollLock } from '../../lib/useModalScrollLock';
 
 interface CalculatedTableInputProps {
   value: number;
@@ -29,6 +30,8 @@ export const CalculatedTableInput = ({
   const [isOpen, setIsOpen] = useState(false);
   const [localValue, setLocalValue] = useState('');
 
+  useModalScrollLock(isOpen);
+
   const handleOpen = () => {
     setLocalValue(value === 0 ? '' : value.toString().replace('.', ','));
     setIsOpen(true);
@@ -38,9 +41,7 @@ export const CalculatedTableInput = ({
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setTimeout(() => {
-      setIsOpen(false);
-    }, 60);
+    setIsOpen(false);
   };
 
   const handleSave = () => {
@@ -49,20 +50,18 @@ export const CalculatedTableInput = ({
     }
     const valStr = localValue.replace(/,/g, '.').replace(/\s/g, '');
     let num = parseFloat(valStr);
-    if (isNaN(num)) num = 0;
-    
+    if (!Number.isFinite(num) || num < 0) num = 0;
+
     onChange(num);
-    setTimeout(() => {
-      setIsOpen(false);
-    }, 60);
+    setIsOpen(false);
   };
-  
+
   const sign = type.includes('percent') ? '%' : 'Коэф.';
 
   let liveComputed = computedValue;
   if (baseAmount !== undefined && localValue !== '') {
     let v = parseFloat(localValue.replace(/,/g, '.').replace(/\s/g, ''));
-    if (isNaN(v)) v = 0;
+    if (!Number.isFinite(v) || v < 0) v = 0;
     if (type === 'coef') liveComputed = baseAmount * v;
     else liveComputed = baseAmount * (v / 100);
   } else if (localValue === '') {
@@ -71,7 +70,7 @@ export const CalculatedTableInput = ({
 
   return (
     <>
-      <div 
+      <div
         onClick={handleOpen}
         role="button"
         tabIndex={0}
@@ -86,16 +85,23 @@ export const CalculatedTableInput = ({
           className
         )}
       >
-        <div className={cn("tabular-nums font-bold text-primary-600 dark:text-primary-400  w-full text-right truncate", mobileOnly && "pb-3")}>
+        <div
+          className={cn(
+            "tabular-nums font-bold text-primary-600 dark:text-primary-400 w-full text-right truncate",
+            mobileOnly && "pb-3"
+          )}
+        >
           {value > 0 ? value : 0}
         </div>
         {value > 0 && (
-          <div className={cn(
-            "text-slate-400 dark:text-slate-500 tabular-nums select-none pointer-events-none w-full text-left truncate",
-            mobileOnly 
-              ? "absolute left-0 bottom-0 text-[10px] pr-1" 
-              : "mt-0.5 text-[8px] xl:text-[9px] leading-none"
-          )}>
+          <div
+            className={cn(
+              "text-slate-400 dark:text-slate-500 tabular-nums select-none pointer-events-none w-full text-left truncate",
+              mobileOnly
+                ? "absolute left-0 bottom-0 text-[10px] pr-1"
+                : "mt-0.5 text-[10px] leading-none"
+            )}
+          >
             ≈{formatCurrency(computedValue)}
           </div>
         )}
@@ -103,92 +109,137 @@ export const CalculatedTableInput = ({
 
       <AnimatePresence>
         {isOpen && (
-          <Dialog as="div" className="relative z-[200]" open={isOpen} onClose={handleClose} static>
-            <motion.div 
+          <Dialog
+            key={`calc-input-${label}`}
+            as="div"
+            className="fixed inset-0 z-[120] md:left-68"
+            open={true}
+            onClose={handleClose}
+            static
+            __demoMode
+          >
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-y-0 right-0 left-0 md:left-68 bg-slate-900/10 dark:bg-slate-950/80 backdrop-blur-sm pointer-events-auto z-[190]"
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
               aria-hidden="true"
               onClick={handleClose}
             />
-            <div className="fixed inset-y-0 right-0 left-0 md:left-68 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none">
+            <div className="fixed inset-0 md:left-68 z-10 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none">
               <Dialog.Panel as={Fragment}>
-                <motion.div 
-                  initial={{ opacity: 0, scale: 0.95, y: 100 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95, y: 100 }}
-                  className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl rounded-t-[32px] sm:rounded-[24px] rounded-b-none sm:rounded-b-[24px] shadow-2xl max-w-sm w-full mx-auto p-5 sm:p-6 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] sm:pb-6 border-t sm:border border-slate-200/60 dark:border-white/[0.05] pointer-events-auto"
+                <motion.div
+                  initial={{ opacity: 0, y: 48, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{
+                    opacity: 0,
+                    y: 32,
+                    scale: 0.98,
+                    transition: { duration: 0.18, ease: 'easeInOut' }
+                  }}
+                  transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 }}
+                  className="relative bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl max-w-sm w-full mx-auto overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col pointer-events-auto h-auto transform-gpu will-change-[transform,opacity]"
                 >
-                  <div className="flex justify-between items-center mb-5">
-                    <div className="flex items-center gap-3 text-primary-500">
-                      <div className="p-2 bg-primary-500/10 rounded-xl">
-                        <Calculator size={20} className="stroke-[2px]" />
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white uppercase tracking-tight">{label}</h3>
-                    </div>
-                    <button onClick={handleClose} className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-400">
-                      <X size={18} />
-                    </button>
-                  </div>
-
-                  <div className="bg-slate-50 dark:bg-slate-950 rounded-2xl p-4 mb-4 border border-slate-100 dark:border-white/[0.02] shadow-inner">
-                    <div className="flex justify-between items-center text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-2">
-                      <span>Задать значение</span>
-                      <span>В {type === 'coef' ? 'у.е' : 'процентах'}</span>
-                    </div>
-                    
-                    <div className="relative">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        autoFocus
-                        value={localValue}
-                        onChange={(e) => setLocalValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleSave();
-                        }}
-                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 pr-10 text-lg tabular-nums font-bold text-primary-600 dark:text-primary-400 focus:border-primary-500 outline-none text-right placeholder/30 shadow-sm"
-                        placeholder="0"
-                      />
-                      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300 dark:text-slate-600 font-bold">
-                        {sign}
-                      </div>
-                      {localValue.length > 0 && (
-                        <button 
-                          onClick={() => setLocalValue('')} 
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 dark:text-slate-600 hover:text-slate-500"
+                  {/* Header — Assets reference anatomy */}
+                  <div className="px-6 py-5 sm:px-7 sm:py-6 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <Dialog.Title
+                          as="h3"
+                          className="text-lg font-bold text-slate-950 dark:text-white tracking-tight flex items-center gap-3"
                         >
-                          <XCircle size={16} />
-                        </button>
-                      )}
+                          <div className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-500/20 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
+                            <Calculator className="w-4 h-4 stroke-[2.5px]" />
+                          </div>
+                          <span className="truncate">{label}</span>
+                        </Dialog.Title>
+                        <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1 truncate">
+                          {type === 'coef' ? 'Расчёт коэффициентом' : 'Расчёт в процентах'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Закрыть"
+                        onClick={handleClose}
+                        className="relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer -mt-4 -mr-2 shrink-0 after:content-[''] after:absolute after:-inset-1.5"
+                      >
+                        <X className="w-5 h-5 text-slate-500" />
+                      </button>
                     </div>
                   </div>
 
-                  {(type === 'coef' || type === 'percent' || type === 'percent_base') && baseAmount === 0 && (
-                    <div className="mb-4 px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200/50 dark:border-amber-500/20 rounded-xl">
-                      <span className="text-[11px] leading-tight font-medium text-amber-700 dark:text-amber-400 block text-center">Укажите Базовый оклад в настройках, чтобы формула начала расчет.</span>
-                    </div>
-                  )}
+                  {/* Body */}
+                  <div className="p-6 sm:p-7 space-y-4">
+                    <div className="bg-slate-50/80 dark:bg-slate-900/70 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800/80 shadow-inner">
+                      <div className="flex justify-between items-center text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-2">
+                        <span>Задать значение</span>
+                        <span>{type === 'coef' ? 'Коэффициент' : 'В процентах'}</span>
+                      </div>
 
-                  <div className="flex items-center justify-between px-2 mb-6">
-                    <span className="text-xs font-bold text-slate-500">Результат ({sign}):</span>
-                    <span className="tabular-nums font-bold text-primary-500">
-                      ≈ {formatCurrency(liveComputed)}
-                    </span>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          autoFocus
+                          aria-label={label}
+                          value={localValue}
+                          onChange={(e) => setLocalValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSave();
+                          }}
+                          className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 pl-14 pr-10 text-lg tabular-nums font-bold text-primary-600 dark:text-primary-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 outline-none text-right placeholder:text-slate-300 dark:placeholder:text-slate-600 shadow-sm transition-colors"
+                          placeholder="0"
+                        />
+                        <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 font-bold text-xs uppercase pointer-events-none">
+                          {sign}
+                        </div>
+                        {localValue.length > 0 && (
+                          <button
+                            type="button"
+                            aria-label="Очистить значение"
+                            onClick={() => setLocalValue('')}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer"
+                          >
+                            <XCircle size={16} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {(type === 'coef' || type === 'percent' || type === 'percent_base') && baseAmount === 0 && (
+                      <div className="px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200/60 dark:border-amber-500/20 rounded-xl">
+                        <span className="text-[11px] leading-tight font-medium text-amber-700 dark:text-amber-400 block text-center">
+                          Укажите Базовый оклад в настройках, чтобы формула начала расчёт.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Результат ({sign}):
+                      </span>
+                      <span className="tabular-nums font-bold text-primary-600 dark:text-primary-400">
+                        ≈ {formatCurrency(liveComputed)}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex gap-2">
-                    <button 
+                  {/* Footer — Assets reference anatomy */}
+                  <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
+                    <button
+                      type="button"
                       onClick={handleClose}
-                      className="flex-[0.4] apple-button flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wide text-xs font-bold"
+                      className="flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-5 text-sm sm:text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 sm:text-slate-500 sm:dark:text-slate-400 bg-white/50 dark:bg-slate-800/80 sm:bg-transparent sm:dark:bg-transparent hover:bg-white dark:hover:bg-slate-700 sm:hover:bg-slate-200/50 sm:dark:hover:bg-slate-800 rounded-xl transition-colors active:scale-95 border border-slate-200 dark:border-slate-700/50 sm:border-transparent sm:dark:border-transparent shadow-sm sm:shadow-none cursor-pointer"
                     >
                       Отмена
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       onClick={handleSave}
-                      className="flex-[0.6] apple-button flex items-center justify-center bg-primary-500 text-white shadow-lg shadow-primary-500/25 gap-2 uppercase tracking-wide text-xs font-bold"
+                      className="flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-6 flex items-center justify-center gap-2 text-sm sm:text-xs font-bold uppercase tracking-wide text-white bg-primary-500 hover:bg-primary-600 sm:hover:scale-[1.02] rounded-xl transition-[background-color,box-shadow,transform] shadow-[0_4px_16px_rgba(37,99,235,0.3)] hover:shadow-[0_4px_20px_rgba(37,99,235,0.4)] active:scale-95 cursor-pointer"
                     >
+                      <Save className="w-4 h-4 sm:w-5 sm:h-5 stroke-[1.5px]" />
                       Сохранить
                     </button>
                   </div>

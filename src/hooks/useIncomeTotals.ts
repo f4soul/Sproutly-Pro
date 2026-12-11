@@ -4,7 +4,7 @@ import { calculateUnifiedFinance, UnifiedFinanceResult } from '../lib/unifiedFin
 
 interface UseIncomeTotalsInput {
   activeYear: number;
-  activeYearData: YearData;
+  activeYearData?: YearData;
   prevYearData?: YearData;
   deposits: Deposit[];
   taxSettings: TaxYearSettings[];
@@ -39,7 +39,7 @@ export function calculateIncomeTotals({
   });
 
   const { totalGross, totalTax: progressiveTax, totalNet: finalNet, totalDeductions } = yearlyFinance;
-  const flatTax = Math.max(0, totalGross - totalDeductions) * 0.13;
+  const flatTax = Math.round(Math.max(0, totalGross - totalDeductions) * 0.13);
   const flatNet = totalGross - flatTax;
   const effectiveRate = totalGross > 0 ? (progressiveTax / totalGross) * 100 : 0;
   const taxDifference = progressiveTax - flatTax;

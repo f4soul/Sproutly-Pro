@@ -1,5 +1,6 @@
 import { differenceInDays, startOfYear, endOfYear, getYear, min, max, eachDayOfInterval } from 'date-fns';
 import { Deposit, HeatmapData, DayDensity } from '../types';
+import { calculateDepositInterestTax } from './taxCalculator';
 
 export function calculateDepositDensity(deposits: Deposit[], year: number): HeatmapData {
   const startDate = startOfYear(new Date(year, 0, 1));
@@ -268,8 +269,12 @@ export function calculateIncomeByYears(deposit: Deposit): YearIncome[] {
   return results;
 }
 
-export function calculateTax(totalIncome: number, limit: number, rate: number): number {
+export function calculateTax(
+  totalIncome: number,
+  limit: number,
+  rate: number,
+  year: number = 2025
+): number {
   const taxableBase = Math.max(0, totalIncome - limit);
-  // Progressive rate logic (if income > 5M, but here we use the provided rate)
-  return taxableBase * (rate / 100);
+  return calculateDepositInterestTax(taxableBase, year, rate);
 }

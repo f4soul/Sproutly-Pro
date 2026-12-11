@@ -1,11 +1,11 @@
 import { logger } from '../../lib/logger';
-import React, { useState, Fragment, useRef } from "react";
+import React, { useState, Fragment, useRef, useId } from "react";
 import { Dialog, Listbox, Combobox, Transition } from "@headlessui/react";
 import { BankLogo } from "../deposits/BankLogo";
 import { ChartNoAxesCombined, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide-react";
-import { InvestmentAsset, InvestmentAccountType, IISType } from "../../types";
+import { InvestmentAsset, IISType } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
-import { cn, maskDateInput, toISOLocalDate } from "../../lib/utils";
+import { cn, maskDateInput } from "../../lib/utils";
 import { auth } from "../../config/firebase";
 import { motion, AnimatePresence } from "motion/react";
 import DatePicker, { registerLocale } from "react-datepicker";
@@ -15,6 +15,7 @@ import { DropdownPortal } from "../ui/DropdownPortal";
 import { ClearButton } from "../ui/ClearButton";
 import { useSafeModalClose } from "../../hooks/useSafeModalClose";
 import { useModalScrollLock } from "../../lib/useModalScrollLock";
+import { isInvestmentDeductionEligible } from "../../services/assetsSummary";
 
 const POPULAR_BROKERS = [
   "ВТБ Мои Инвестиции",
@@ -46,8 +47,10 @@ interface InvestmentFormProps {
 }
 
 export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
+  const fieldId = useId();
   const { safeClose, isSubmitting } = useSafeModalClose(onClose);
   const comboboxRef = useRef<HTMLDivElement>(null);
+  const currencyButtonRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
   useModalScrollLock(true, modalBodyRef);
   const [formData, setFormData] = useState<Partial<InvestmentAsset>>(
@@ -78,20 +81,63 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
   );
 
   const [isStartDateOpen, setIsStartDateOpen] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const filteredBrokers = query === "" ? POPULAR_BROKERS : POPULAR_BROKERS.filter(b => b.toLowerCase().includes(query.toLowerCase()));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name) {
-      alert("Укажите название брокера или счета");
+    setFormError(null);
+
+    const trimmedName = (formData.name || "").trim();
+    if (!trimmedName) {
+      setFormError("Укажите название брокера или счета");
       return;
     }
+
+    if (
+      amountStr.trim() === "" ||
+      typeof formData.amount !== "number" ||
+      !Number.isFinite(formData.amount) ||
+      formData.amount < 0
+    ) {
+      setFormError("Укажите корректную сумму пополнений");
+      return;
+    }
+
+    if (
+      currentValueStr.trim() === "" ||
+      typeof formData.currentValue !== "number" ||
+      !Number.isFinite(formData.currentValue) ||
+      formData.currentValue < 0
+    ) {
+      setFormError("Укажите корректную текущую стоимость портфеля");
+      return;
+    }
+
+    const accountType = formData.type || "brokerage";
+    const normalizedIisType = accountType === "iis" ? (formData.iisType || "3") : undefined;
+    const deductionEligible = isInvestmentDeductionEligible({
+      type: accountType,
+      iisType: normalizedIisType,
+    });
+    const normalizedDeductions =
+      deductionEligible &&
+      typeof formData.deductionsReceived === "number" &&
+      Number.isFinite(formData.deductionsReceived) &&
+      formData.deductionsReceived > 0
+        ? formData.deductionsReceived
+        : undefined;
 
     safeClose(async () => {
       try {
         const dataToSave = {
           ...formData,
+          name: trimmedName,
+          type: accountType,
+          iisType: normalizedIisType,
+          deductionsReceived: normalizedDeductions,
+          currency: formData.currency || "RUB",
           userId: auth.currentUser?.uid || "local",
           updatedAt: Date.now()
         } as InvestmentAsset;
@@ -105,7 +151,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
         syncWithFirebase().catch(logger.error);
       } catch (err) {
         logger.error("Error saving investment asset:", err);
-        alert("Ошибка при сохранении");
+        setFormError("Не удалось сохранить счет. Попробуйте еще раз.");
         throw err;
       }
     });
@@ -113,10 +159,18 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
 
   const handleAmountChange = (val: string, setter: (val: string) => void, field: keyof InvestmentAsset) => {
     const formatted = val.replace(",", ".");
-    if (/^[0-9]*[.,]?[0-9]*$/.test(formatted) || formatted === "") {
+    if (/^[0-9]*[.]?[0-9]*$/.test(formatted) || formatted === "") {
       setter(formatted);
-      const parsed = formatted === "" ? 0 : Number(formatted);
-      if (!isNaN(parsed)) {
+      setFormError(null);
+      if (formatted === "" || formatted === ".") {
+        setFormData((prev) => ({
+          ...prev,
+          [field]: field === "deductionsReceived" ? undefined : 0,
+        }));
+        return;
+      }
+      const parsed = Number(formatted);
+      if (Number.isFinite(parsed)) {
         setFormData((prev) => ({
           ...prev,
           [field]: parsed,
@@ -171,7 +225,11 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                       ? "text-invest-600 dark:text-invest-400"
                       : "text-slate-500 hover:text-slate-950 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/5"
                   )}
-                  onClick={() => setFormData(p => ({ ...p, type: "brokerage", iisType: undefined }))}
+                  onClick={() => {
+                    setFormError(null);
+                    setDeductionsStr("");
+                    setFormData(p => ({ ...p, type: "brokerage", iisType: undefined, deductionsReceived: undefined }));
+                  }}
                 >
                   <span className="relative z-20">Брокерский счет</span>
                   {formData.type === "brokerage" && (
@@ -232,7 +290,17 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                               <button
                                 key={t.id}
                                 type="button"
-                                onClick={() => setFormData(p => ({ ...p, iisType: t.id as IISType }))}
+                                onClick={() => {
+                                  setFormError(null);
+                                  if (t.id === 'B') {
+                                    setDeductionsStr("");
+                                  }
+                                  setFormData(p => ({
+                                    ...p,
+                                    iisType: t.id as IISType,
+                                    deductionsReceived: t.id === 'B' ? undefined : p.deductionsReceived,
+                                  }));
+                                }}
                                 className={cn(
                                   "relative flex-1 flex flex-col items-center justify-center p-2 rounded-lg transition-colors duration-200 z-20 outline-none leading-none text-center",
                                   isActive
@@ -241,7 +309,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                                 )}
                               >
                                 <span className="relative z-20 font-bold text-[10px] sm:text-[11px] uppercase tracking-wider mb-1 mt-0.5">{t.label}</span>
-                                <span className={cn("relative z-20 text-[8px] sm:text-[9px] font-medium leading-none mb-0.5", isActive ? "text-invest-500/80 dark:text-invest-400/80" : "text-slate-400")}>{t.desc}</span>
+                                <span className={cn("relative z-20 text-[10px] font-medium leading-none mb-0.5", isActive ? "text-invest-500/80 dark:text-invest-400/80" : "text-slate-400")}>{t.desc}</span>
                                 {isActive && (
                                   <motion.div 
                                     layoutId={`iisTypeSelect_${formData.type}`}
@@ -258,21 +326,26 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2 relative z-30">
-                  <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-broker`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                     Брокер / Название
                   </label>
                   <Combobox
                     value={formData.name || ""}
-                    onChange={(val) => setFormData((prev) => ({ ...prev, name: val || undefined }))}
+                    onChange={(val) => {
+                      setFormError(null);
+                      setFormData((prev) => ({ ...prev, name: val || undefined }));
+                    }}
                   >
                     {({ open }) => (
                     <div ref={comboboxRef} className={cn("relative", open ? "z-[60]" : "z-30")}>
                       <div className="relative w-full cursor-default overflow-hidden bg-transparent text-left focus:outline-none">
                         <Combobox.Input
+                          id={`${fieldId}-broker`}
                           required
                           className="apple-input w-full pr-10"
                           placeholder="ВТБ, Сбер, Т-Банк..."
                           onChange={(event) => {
+                            setFormError(null);
                             setQuery(event.target.value);
                             setFormData((prev) => ({ ...prev, name: event.target.value }));
                           }}
@@ -326,11 +399,12 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                 </div>
 
                 <div className="space-y-2 relative z-20">
-                  <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-start-date`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                     Дата открытия
                   </label>
                   <div className="relative w-full group">
                     <DatePicker
+                      id={`${fieldId}-start-date`}
                       selected={formData.startDate ? (isNaN(new Date(formData.startDate).getTime()) ? null : new Date(formData.startDate)) : null}
                       onChange={(date: Date | null) => {
                         if (date) {
@@ -383,11 +457,12 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
               <div className="flex flex-col">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative z-10">
                   <div className="space-y-2">
-                    <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <label htmlFor={`${fieldId}-amount`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Сумма пополнений
                     </label>
                     <div className="relative">
                       <input
+                        id={`${fieldId}-amount`}
                         required
                         type="text"
                         inputMode="decimal"
@@ -412,7 +487,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                   </div>
                 
                 <div className="space-y-2">
-                  <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <label htmlFor={`${fieldId}-current-value`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                     Текущая стоимость
                   </label>
                   <Listbox
@@ -424,6 +499,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                   {({ open }) => (
                   <div className={cn("relative", open ? "z-[60]" : "z-30")}>
                     <input
+                      id={`${fieldId}-current-value`}
                       required
                       type="text"
                       inputMode="decimal"
@@ -442,7 +518,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                           title="Очистить стоимость"
                         />
                       )}
-                      <div className="relative h-full text-slate-950 dark:text-white">
+                      <div ref={currencyButtonRef} className="relative h-full text-slate-950 dark:text-white">
                           <Listbox.Button className="relative min-w-[54px] h-full flex items-center justify-center gap-1 px-2 rounded-xl bg-slate-100/50 dark:bg-slate-800/80 border border-slate-200/50 dark:border-white/5 hover:bg-slate-200/50 dark:hover:bg-slate-700/50 backdrop-blur-sm cursor-pointer transition-all focus:outline-none">
                             <span className="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-300 flex items-center justify-center min-w-[1.2rem] text-center">
                               {{ RUB: "₽", USD: "$", EUR: "€", CNY: "¥" }[
@@ -462,6 +538,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                           </Listbox.Button>
                           <AnimatePresence>
                             {open && (
+                              <DropdownPortal targetRef={currencyButtonRef} align="right" isOpen={open}>
                               <Listbox.Options 
                                 as={motion.ul as any}
                                 static
@@ -469,7 +546,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                                 animate={{ opacity: 1, scale: 1, y: 0 }}
                                 exit={{ opacity: 0, scale: 0.95, y: -5 }}
                                 transition={{ duration: 0.15 } as any}
-                                className="absolute right-0 mt-2 w-28 max-h-60 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] rounded-2xl bg-white dark:bg-slate-900 p-1.5 flex flex-col gap-0.5 text-sm shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-[110] border border-slate-200 dark:border-slate-800 focus:outline-none"
+                                className="w-28 max-h-60 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] rounded-2xl bg-white dark:bg-slate-900 p-1.5 flex flex-col gap-0.5 text-sm shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.5)] border border-slate-200 dark:border-slate-800 focus:outline-none"
                               >
                                 {[
                                   { id: "RUB", symbol: "₽", label: "RUB" },
@@ -509,6 +586,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                                   </Listbox.Option>
                                 ))}
                               </Listbox.Options>
+                              </DropdownPortal>
                             )}
                           </AnimatePresence>
                         </div>
@@ -518,20 +596,22 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                   </Listbox>
                   <p className="text-[10px] text-slate-500/80 px-1">Фактическая оценка портфеля</p>
                 </div>
+                </div>
                 
                 <div 
                   className={cn(
                     "grid",
-                    (formData.type === 'iis' && (formData.iisType === 'A' || formData.iisType === '3')) ? "grid-rows-[1fr] opacity-100 mt-4 pointer-events-auto" : "grid-rows-[0fr] opacity-0 mt-0 pointer-events-none"
+                    (formData.type === 'iis' && (formData.iisType === 'A' || formData.iisType === '3')) ? "grid-rows-[1fr] opacity-100 mt-5 pointer-events-auto" : "grid-rows-[0fr] opacity-0 mt-0 pointer-events-none"
                   )}
                 >
                   <div className="overflow-hidden">
                     <div className="space-y-2">
-                      <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <label htmlFor={`${fieldId}-deductions`} className="min-h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-snug">
                         Получено вычетов (НДФЛ возврат)
                       </label>
                       <div className="relative">
                         <input
+                          id={`${fieldId}-deductions`}
                           type="text"
                           inputMode="decimal"
                           value={deductionsStr}
@@ -557,14 +637,14 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                     </div>
                   </div>
                 </div>
-              </div>
             </div>
 
               <div className="space-y-2">
-                <label className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                <label htmlFor={`${fieldId}-comment`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                   Комментарий (Опционально)
                 </label>
                 <textarea
+                  id={`${fieldId}-comment`}
                   value={formData.comment || ""}
                   onChange={(e) =>
                     setFormData((prev) => ({
@@ -580,6 +660,12 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
                 </AnimatePresence>
               </div>
               </div>
+
+              {formError && (
+                <p className="px-6 pb-3 sm:px-8 text-xs font-medium text-rose-500 dark:text-rose-400">
+                  {formError}
+                </p>
+              )}
 
             <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
               <button

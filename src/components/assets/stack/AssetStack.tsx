@@ -18,7 +18,7 @@ interface AssetStackProps<T> {
   groupIcon?: React.ReactNode;
 }
 
-export function AssetStack<T>({
+function AssetStackInner<T>({
   items,
   isExpanded,
   onToggle,
@@ -45,13 +45,17 @@ export function AssetStack<T>({
   };
 
   useEffect(() => {
-    if (items.length <= 1 && internalExpanded) {
-      setInternalExpanded(false);
+    if (items.length <= 1 && expanded) {
+      if (onToggle) {
+        onToggle();
+      } else {
+        setInternalExpanded(false);
+      }
     }
-  }, [items.length, internalExpanded]);
+  }, [items.length, expanded, onToggle]);
 
   const renderedModalItems = useMemo(() => {
-    if (items.length <= 1) return null;
+    if (items.length === 0) return null;
     return items.map((item, index) => (
       <div key={getItemKey(item)} className="relative flex items-stretch ml-1 pl-3">
         <div className={cn("absolute left-0 top-3 bottom-3 w-[3px] rounded-full opacity-60", accentClassName)} />
@@ -62,48 +66,52 @@ export function AssetStack<T>({
     ));
   }, [items, getItemKey, accentClassName, renderItem]);
 
-  if (items.length === 1) {
-    return (
-      <div className="w-full">
-        {renderItem(items[0], 0)}
-      </div>
-    );
+  if (items.length === 0) {
+    return null;
   }
 
   return (
     <>
-      <div className="w-full">
-        {/* Aggregate Card / Group Header */}
-        <div 
-          className="relative w-full cursor-pointer group isolate z-20 pointer-fine:hover:-translate-y-1 pointer-fine:transition-transform pointer-fine:duration-300"
-          onClick={handleToggle}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleToggle();
-            }
-          }}
-          style={{ marginBottom: `${Math.min(items.length - 1, 2) * 8}px` }}
-        >
-          <div className="relative z-20 w-full">
-            {renderAggregate()}
-          </div>
-          
-          {/* Peeking cards for stack effect */}
-          {items.length > 1 && (
-            <div 
-              className="absolute inset-x-0 bottom-0 h-12 pointer-events-none rounded-[1.8rem] bg-white/75 dark:bg-slate-900/80 border border-slate-200/50 dark:border-white/[0.08] shadow-sm pointer-fine:transition-transform pointer-fine:duration-300 z-[19] translate-y-2 scale-[0.96] pointer-fine:group-hover:translate-y-2.5"
-            />
-          )}
-          {items.length > 2 && (
-            <div 
-              className="absolute inset-x-0 bottom-0 h-12 pointer-events-none rounded-[1.8rem] bg-white/55 dark:bg-slate-900/60 border border-slate-200/30 dark:border-white/[0.08] shadow-sm pointer-fine:transition-transform pointer-fine:duration-300 z-[18] translate-y-4 scale-[0.92] pointer-fine:group-hover:translate-y-5"
-            />
-          )}
+      {items.length === 1 ? (
+        <div className="w-full h-full flex flex-col">
+          {renderItem(items[0], 0)}
         </div>
-      </div>
+      ) : (
+        <div className="w-full h-full flex flex-col">
+          {/* Aggregate Card / Group Header */}
+          <div 
+            className="relative w-full flex-1 flex flex-col cursor-pointer group isolate z-20 pointer-fine:hover:-translate-y-1 pointer-fine:transition-transform pointer-fine:duration-300"
+            onClick={handleToggle}
+            role="button"
+            tabIndex={0}
+            aria-expanded={expanded}
+            aria-haspopup="dialog"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleToggle();
+              }
+            }}
+            style={{ marginBottom: `${Math.min(items.length - 1, 2) * 8}px` }}
+          >
+            <div className="relative z-20 w-full flex-1 flex flex-col">
+              {renderAggregate()}
+            </div>
+            
+            {/* Peeking cards for stack effect */}
+            {items.length > 1 && (
+              <div 
+                className="absolute inset-x-0 bottom-0 h-12 pointer-events-none rounded-[1.8rem] bg-white/75 dark:bg-slate-900/80 border border-slate-200/50 dark:border-white/[0.08] shadow-sm pointer-fine:transition-transform pointer-fine:duration-300 z-[19] translate-y-2 scale-[0.96] pointer-fine:group-hover:translate-y-2.5"
+              />
+            )}
+            {items.length > 2 && (
+              <div 
+                className="absolute inset-x-0 bottom-0 h-12 pointer-events-none rounded-[1.8rem] bg-white/55 dark:bg-slate-900/60 border border-slate-200/30 dark:border-white/[0.08] shadow-sm pointer-fine:transition-transform pointer-fine:duration-300 z-[18] translate-y-4 scale-[0.92] pointer-fine:group-hover:translate-y-5"
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Expanded Modal */}
       <AnimatePresence>
@@ -154,7 +162,7 @@ export function AssetStack<T>({
                   {/* Modal Body */}
                   <div
                     ref={modalBodyRef}
-                    className="p-4 sm:p-6 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:pb-6 overflow-y-auto overscroll-contain flex flex-col gap-3 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+                    className="p-4 sm:p-6 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 overflow-y-auto overscroll-contain flex flex-col gap-3 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                   >
                     {renderedModalItems}
                   </div>
@@ -167,5 +175,7 @@ export function AssetStack<T>({
     </>
   );
 }
+
+export const AssetStack = React.memo(AssetStackInner) as typeof AssetStackInner;
 
 

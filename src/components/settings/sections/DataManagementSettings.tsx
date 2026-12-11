@@ -28,7 +28,8 @@ export function DataManagementSettings() {
         cashAssets: cashAssets || [],
         investmentAssets: investmentAssets || [],
         cryptoAssets: cryptoAssets || [],
-        years: state.years || {}
+        years: state.years || {},
+        taxBrackets: state.taxBrackets || {}
       });
     } catch (error) {
       logger.error('Error exporting to XLSX:', error);

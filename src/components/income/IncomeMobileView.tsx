@@ -1,10 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { YearData, CalculatedMonth, YearlyTotals, MonthDataV2, MonthData } from '../../types/index';
+import { YearData, CalculatedMonth, YearlyTotals, MonthData } from '../../types/index';
 import { MONTH_NAMES, QUARTERS } from '../../lib/constants';
 import { formatCurrency } from '../../lib/taxCalculator';
+import {
+  IncomeCalculationRow,
+  calculateCustomColumnAmount,
+  calculateMonthlyMainBonus,
+  calculateQuarterBonus,
+} from '../../lib/incomeCalculations';
 import { cn } from '../../lib/utils';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
-import { ChevronDown, ChevronRight, Info } from 'lucide-react';
+import { ChevronDown, Info } from 'lucide-react';
 import { TableInput } from '../ui/TableInput';
 import { CalculatedTableInput } from '../ui/CalculatedTableInput';
 import { motion, AnimatePresence } from 'motion/react';
@@ -12,6 +18,7 @@ import { motion, AnimatePresence } from 'motion/react';
 interface Props {
   activeYearData: YearData;
   calculatedMonths: CalculatedMonth[];
+  incomeSchedule: IncomeCalculationRow;
   yearlyTotals: YearlyTotals;
   expandedQuarters: Record<number, boolean>;
   onToggleQuarter: (q: number) => void;
@@ -19,7 +26,6 @@ interface Props {
   handleQuarterChange: (qIndex: number, field: 'bonusCoef' | 'bonusAmount', value: number) => void;
   handleMonthChange: (monthIndex: number, field: keyof MonthData, value: number) => void;
   onValueChange: (monthIndex: number, colId: string, value: number) => void;
-  onApplyBaseToAll: () => void;
   isPrivate?: boolean;
   isSimulationOpen?: boolean;
   onShowTaxInfo?: () => void;
@@ -28,6 +34,7 @@ interface Props {
 export function IncomeMobileView({
   activeYearData,
   calculatedMonths,
+  incomeSchedule,
   yearlyTotals,
   expandedQuarters,
   onToggleQuarter,
@@ -35,7 +42,6 @@ export function IncomeMobileView({
   handleQuarterChange,
   handleMonthChange,
   onValueChange,
-  onApplyBaseToAll,
   isPrivate = false,
   isSimulationOpen = false,
   onShowTaxInfo
@@ -63,7 +69,7 @@ export function IncomeMobileView({
   const settings = activeYearData.v2.settings || { showQuarterly: true, showAnnual: true };
   const showAnnual = settings.showAnnual ?? true;
   const showExtraAnnual = settings.showExtraAnnual ?? true;
-  const totalBaseSalary = activeYearData.bonusBase || 0;
+  const annualBonusBaseWithKrd = (activeYearData.bonusBase || 0) * incomeSchedule.yearKrd;
 
   let firstExpandedMonthIndex = -1;
   for (let qIndex = 0; qIndex < 4; qIndex++) {
@@ -76,8 +82,8 @@ export function IncomeMobileView({
   return (
     <div className="flex flex-col gap-4 w-full md:max-w-2xl md:mx-auto pb-36 sm:pb-40 relative">
       {/* Annual Summary Card */}
-      {(settings.showAnnual ?? true) && (
-        <div className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/50 dark:border-white/[0.05] rounded-3xl overflow-hidden shadow-xl transition-all duration-300 p-5 w-full">
+      {(showAnnual || showExtraAnnual) && (
+        <div className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/50 dark:border-white/[0.05] rounded-3xl overflow-hidden shadow-xl transition-colors duration-300 p-5 w-full">
           <h4 className="font-extrabold text-sm mb-4 text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center justify-between">
             <span>Годовые бонусы</span>
           </h4>
@@ -85,9 +91,8 @@ export function IncomeMobileView({
                {showAnnual && (() => {
                  const type = activeYearData.v2?.settings?.annualCalcType || 'rub';
                  const val = activeYearData.annualBonusAmount || 0;
-                 let computedVal = val;
-                 if (type === 'percent') computedVal = totalBaseSalary * (val / 100);
-                 else if (type === 'coef') computedVal = totalBaseSalary * val;
+                 const computedVal = incomeSchedule.annualBonusGross;
+                 const baseAmount = type === 'percent_annual' ? incomeSchedule.monthsGrossTotal : annualBonusBaseWithKrd;
 
                  return (
                    <div className="flex-1 flex flex-col gap-1.5 min-w-0">
@@ -108,7 +113,7 @@ export function IncomeMobileView({
                             <CalculatedTableInput 
                               value={val} 
                               computedValue={computedVal} 
-                              baseAmount={type === 'percent_annual' ? calculatedMonths.reduce((sum, m) => sum + m.gross, 0) : totalBaseSalary}
+                              baseAmount={baseAmount}
                               onChange={(v) => handleAnnualBonusChange('annualBonusAmount', v)} 
                               type={type as any} 
                               label="Годовая премия" 
@@ -125,9 +130,10 @@ export function IncomeMobileView({
                {showExtraAnnual && (() => {
                  const type = activeYearData.v2?.settings?.extraAnnualCalcType || 'rub';
                  const val = activeYearData.extraBonusAmount || 0;
-                 let computedVal = val;
-                 if (type === 'percent') computedVal = totalBaseSalary * (val / 100);
-                 else if (type === 'coef') computedVal = totalBaseSalary * val;
+                 const computedVal = incomeSchedule.extraAnnualBonusGross;
+                 const baseAmount = type === 'percent_annual'
+                   ? incomeSchedule.monthsGrossTotal + incomeSchedule.annualBonusGross
+                   : annualBonusBaseWithKrd;
 
                  return (
                    <div className="flex-1 flex flex-col gap-1.5 min-w-0">
@@ -148,7 +154,7 @@ export function IncomeMobileView({
                             <CalculatedTableInput 
                               value={val} 
                               computedValue={computedVal}
-                              baseAmount={type === 'percent_annual' ? (calculatedMonths.reduce((sum, m) => sum + m.gross, 0) + (activeYearData.annualBonusAmount || 0)) : totalBaseSalary}
+                              baseAmount={baseAmount}
                               onChange={(v) => handleAnnualBonusChange('extraBonusAmount', v)} 
                               type={type as any} 
                               label="Доп. премия" 
@@ -172,7 +178,7 @@ export function IncomeMobileView({
         const qNet13 = qMonths.reduce((sum, m) => sum + m.net13, 0);
 
         return (
-          <div key={qIndex} className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/50 dark:border-white/[0.05] rounded-3xl overflow-hidden shadow-xl transition-all duration-300">
+          <div key={qIndex} className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/50 dark:border-white/[0.05] rounded-3xl overflow-hidden shadow-xl transition-colors duration-300">
             {/* Header / Toggle */}
             <div 
               className="p-3 sm:p-4 flex justify-between items-center cursor-pointer transition-colors shadow-sm bg-transparent hover:bg-slate-50/50 dark:hover:bg-slate-800/30" 
@@ -200,13 +206,12 @@ export function IncomeMobileView({
                const val = activeYearData.quarters?.[qIndex]?.bonusAmount || 0;
                const qType = settings.quarterCalcType || 'rub';
                const calcBase = activeYearData.bonusBase || 0;
-               let computedVal = val;
-               if (qType === 'percent') computedVal = calcBase * (val / 100);
-               else if (qType === 'coef') computedVal = calcBase * val;
+               const quarterKrd = incomeSchedule.quarterKrd[qIndex] ?? 1;
+               const computedVal = calculateQuarterBonus(calcBase, val, qType, quarterKrd, true);
 
                return (
                  <div className="flex flex-col items-end" onClick={(e) => e.stopPropagation()}>
-                    <span className="text-[9px] text-primary-400 uppercase font-bold tracking-widest mb-1">
+                    <span className="text-[10px] text-primary-400 uppercase font-bold tracking-widest mb-1">
                       ПРЕМИЯ {qType === 'percent' ? '(%)' : qType === 'coef' ? '(x)' : '(₽)'}
                     </span>
                     <div className="w-24 sm:w-28 relative flex flex-col justify-center">
@@ -226,7 +231,7 @@ export function IncomeMobileView({
                             <CalculatedTableInput 
                               value={val} 
                               computedValue={computedVal} 
-                              baseAmount={calcBase}
+                              baseAmount={calcBase * quarterKrd}
                               onChange={(v) => handleQuarterChange(qIndex, 'bonusAmount', v)} 
                               type={qType as any} 
                               label={`Премия за ${q.name}`} 
@@ -258,7 +263,7 @@ export function IncomeMobileView({
                       const isProjected = (calcM as any).isProjected;
 
                       return (
-                        <div key={monthIndex} className={cn("p-4 rounded-[1.5rem] border shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-all flex flex-col gap-3 backdrop-blur-md", isProjected ? "bg-primary-50/50 dark:bg-primary-500/10 border-primary-200 dark:border-primary-500/20" : "bg-white/80 dark:bg-slate-800/50 border-slate-200/50 dark:border-white/[0.05]")}>
+                        <div key={monthIndex} className={cn("p-4 rounded-[1.5rem] border shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-colors flex flex-col gap-3 backdrop-blur-md", isProjected ? "bg-primary-50/50 dark:bg-primary-500/10 border-primary-200 dark:border-primary-500/20" : "bg-white/80 dark:bg-slate-800/50 border-slate-200/50 dark:border-white/[0.05]")}>
                         {/* Month Title & Net Pill */}
                         <div className="flex justify-between items-center mb-1">
                           <div className="flex items-center gap-2">
@@ -294,9 +299,9 @@ export function IncomeMobileView({
                                 className="flex items-center bg-slate-50 dark:bg-[#0B0F19] border border-slate-200/50 dark:border-slate-800/80 rounded-xl px-1 h-10 focus-within:ring-1 focus-within:border-primary-500/50 transition-colors shadow-inner"
                                 {...(monthIndex === firstExpandedMonthIndex ? { 'data-tour': 'working-days-mobile' } : {})}
                               >
-                                <TableInput value={m.factDays} onChange={(v) => handleMonthChange(monthIndex, 'factDays', v)} isInteger className="w-full h-full bg-transparent text-center font-bold text-sm border-none p-0 outline-none text-slate-800 dark:text-white" />
+                                <TableInput ariaLabel="Фактические дни" value={m.factDays} onChange={(v) => handleMonthChange(monthIndex, 'factDays', Math.max(0, Math.min(31, Math.round(v))))} isInteger className="w-full h-full bg-transparent text-center font-bold text-sm border-none p-0 outline-none text-slate-800 dark:text-white" />
                                 <span className="text-slate-300 dark:text-slate-700 px-1 tabular-nums">/</span>
-                                <TableInput value={m.normDays} onChange={(v) => handleMonthChange(monthIndex, 'normDays', v)} isInteger className="w-full h-full bg-transparent text-center font-bold text-sm text-slate-500 border-none p-0 outline-none" />
+                                <TableInput ariaLabel="Норма дней" value={m.normDays} onChange={(v) => handleMonthChange(monthIndex, 'normDays', Math.max(0, Math.min(31, Math.round(v))))} isInteger className="w-full h-full bg-transparent text-center font-bold text-sm text-slate-500 border-none p-0 outline-none" />
                               </div>
                             </div>
                           </div>
@@ -308,13 +313,7 @@ export function IncomeMobileView({
                             {settings.showMonthly && (() => {
                               const mainType = settings.mainCalcType || 'rub';
                               const mainVal = v2Month?.values?.['system_main_bonus'] || 0;
-                              let computedMainVal = mainVal;
-                              let baseForMobileMain = calcM.salary;
-                              if (mainType === 'percent') {
-                                computedMainVal = (calcM.salary > 0 ? (calcM.factDays < calcM.normDays ? calcM.salary * (calcM.factDays / calcM.normDays) : calcM.salary) : 0) * (mainVal / 100);
-                              } else if (mainType === 'coef') {
-                                computedMainVal = (calcM.salary > 0 ? calcM.salary : 0) * mainVal;
-                              }
+                              const computedMainVal = calculateMonthlyMainBonus(calcM.base, mainVal, mainType, true);
 
                               return (
                                 <div className="flex flex-col gap-1 relative group/cell">
@@ -338,7 +337,7 @@ export function IncomeMobileView({
                                       <CalculatedTableInput 
                                         value={mainVal} 
                                         computedValue={computedMainVal} 
-                                        baseAmount={baseForMobileMain}
+                                        baseAmount={calcM.base}
                                         onChange={(v) => onValueChange(monthIndex, 'system_main_bonus', v)} 
                                         type={mainType as any} 
                                         label="Осн. премия" 
@@ -353,8 +352,7 @@ export function IncomeMobileView({
                             
                             {activeYearData.v2!.columns.map(col => {
                               const val = v2Month?.values?.[col.id] || 0;
-                              let baseForMobileCol = m.salary > 0 ? (m.factDays < m.normDays ? m.salary * (m.factDays / m.normDays) : m.salary) : 0;
-                              const amountComputed = col.type === 'percent_base' ? baseForMobileCol * (val / 100) : val;
+                              const amountComputed = calculateCustomColumnAmount(calcM.base, val, col.type);
                               return (
                                 <div key={col.id} className="flex flex-col gap-1 group/cell relative">
                                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest truncate" title={col.name}>{col.name}</span>
@@ -364,7 +362,7 @@ export function IncomeMobileView({
                                     col.type === 'rub' ? (
                                       <div className="relative flex flex-col justify-center flex-1 min-w-0 pr-1">
                                         <TableInput value={val} onChange={(v) => onValueChange(monthIndex, col.id, v)} className="w-full bg-slate-50 dark:bg-[#0B0F19] border border-slate-200/50 dark:border-slate-800/80 rounded-xl px-2 h-10 focus:border-primary-500/50 outline-none text-right text-xs font-bold text-primary-600 dark:text-primary-400 truncate pr-5 shadow-inner transition-colors" />
-                                        <span className="absolute right-2 top-2.5 text-[9px] font-bold text-slate-400 pointer-events-none">
+                                        <span className="absolute right-2 top-2.5 text-[10px] font-bold text-slate-400 pointer-events-none">
                                           ₽
                                         </span>
                                       </div>
@@ -372,7 +370,7 @@ export function IncomeMobileView({
                                       <CalculatedTableInput 
                                         value={val} 
                                         computedValue={amountComputed} 
-                                        baseAmount={baseForMobileCol}
+                                        baseAmount={calcM.base}
                                         onChange={(v) => onValueChange(monthIndex, col.id, v)} 
                                         type={col.type as any} 
                                         label={col.name} 
@@ -397,45 +395,51 @@ export function IncomeMobileView({
         );
       })}
 
-      {/* Sticky Bottom Summary for Mobile/Tablet */}
-      <AnimatePresence>
-        {showStickyFooter && (
-          <motion.div 
-            initial={{ y: 100, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 100, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="fixed left-4 right-4 sm:left-6 sm:right-6 xl:hidden z-40 pointer-events-none max-w-2xl mx-auto md:left-[calc(17rem+1.5rem)] md:right-6 income-sticky-analytics-bottom"
-          >
-            <div className="bg-white/80 dark:bg-[#050505]/95 backdrop-blur-3xl text-slate-800 dark:text-white rounded-3xl p-4 sm:p-5 shadow-[0_12px_36px_rgba(0,0,0,0.08)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-slate-200/60 dark:border-white/[0.05] flex justify-between items-center pointer-events-auto transition-colors duration-300">
+      {/* Sticky Bottom Summary for Mobile/Tablet (AGENTS.md §16 compliant) */}
+      <div className="fixed left-4 right-4 sm:left-6 sm:right-6 xl:hidden z-40 pointer-events-none max-w-2xl mx-auto md:left-[calc(17rem+1.5rem)] md:right-6 income-sticky-analytics-bottom">
+        <AnimatePresence>
+          {showStickyFooter && (
+            <motion.div
+              key="income-mobile-sticky-summary"
+              initial={{ opacity: 0, y: 24, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.95, transition: { duration: 0.18, ease: "easeInOut" } }}
+              transition={{ type: "spring", stiffness: 450, damping: 32, mass: 0.8 }}
+              className="bg-white/90 dark:bg-[#050505]/95 backdrop-blur-2xl text-slate-800 dark:text-white rounded-3xl p-4 sm:p-5 shadow-[0_12px_36px_rgba(0,0,0,0.08)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-slate-200/60 dark:border-white/[0.06] flex justify-between items-center pointer-events-auto transform-gpu will-change-[transform,opacity]"
+            >
               <div className="flex flex-col">
-                <span className="text-[9px] sm:text-[10px] text-primary-600 dark:text-slate-500 font-black uppercase tracking-[0.1em] leading-tight mb-1">Финальный Net за год</span>
-                <span className="text-xl sm:text-2xl font-bold tracking-tighter text-slate-900 dark:text-white drop-shadow-sm transition-colors duration-300">
+                <span className="text-[10px] text-primary-600 dark:text-slate-400 font-black uppercase tracking-[0.1em] leading-tight mb-1">
+                  Финальный Net за год
+                </span>
+                <span className="text-xl sm:text-2xl font-bold tracking-tighter text-slate-900 dark:text-white drop-shadow-sm">
                   {formatVal(yearlyTotals.finalNet)}
                 </span>
               </div>
               <div className="flex flex-col text-right items-end">
-                <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-slate-500 font-black uppercase tracking-[0.1em] leading-tight mb-1">Total Gross</span>
-                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors duration-300">
+                <span className="text-[8px] text-slate-500 dark:text-slate-400 font-black uppercase tracking-widest leading-tight mb-1">
+                  Total Gross
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
                   {formatVal(yearlyTotals.totalGross)}
                 </span>
-                <div 
+                <button
+                  type="button"
+                  aria-label="Справка по расчёту НДФЛ"
                   className="relative flex items-center gap-1 mt-1 cursor-pointer group active:scale-95 transition-transform after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-2"
                   onClick={onShowTaxInfo}
-                  role="button"
                 >
-                  <span className="text-[9px] sm:text-[10px] text-rose-500/90 dark:text-rose-400/90 font-medium">
+                  <span className="text-[10px] text-rose-500/90 dark:text-rose-400/90 font-medium">
                     -{formatVal(yearlyTotals.progressiveTax || 0)}
                   </span>
                   <div className="p-0.5 rounded-full bg-rose-500/10 text-rose-500/70 group-hover:bg-rose-500/20 transition-colors">
                     <Info size={10} />
                   </div>
-                </div>
+                </button>
               </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

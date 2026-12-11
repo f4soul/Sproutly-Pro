@@ -111,27 +111,76 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
     return normalizeIncomeState(dbState);
   }, [dbState, optimisticState, userUid]);
 
-  const setState = (newStateOrUpdater: AppState | ((prevState: AppState) => AppState)) => {
-    const baseState = state;
-    const newState = typeof newStateOrUpdater === 'function' ? newStateOrUpdater(baseState) : newStateOrUpdater;
-    const stateWithTime = { ...newState, updatedAt: Date.now(), userId: userUid || 'guest' };
+  // Keep refs synchronized with the latest state and auth user so rapid consecutive updates
+  // or memoized handlers never read a stale closure and overwrite previous edits.
+  const latestStateRef = useRef<AppState>(state);
+  latestStateRef.current = state;
 
+  const userUidRef = useRef<string | null>(userUid);
+  userUidRef.current = userUid;
+
+  const hasPendingSyncRef = useRef(false);
+
+  useEffect(() => {
+    const flushPendingSync = () => {
+      if (!hasPendingSyncRef.current || !userUidRef.current) return;
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      hasPendingSyncRef.current = false;
+      syncWithFirebase().catch((e) => logger.error('Flush sync failed', e));
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSync();
+      }
+    };
+
+    window.addEventListener('pagehide', flushPendingSync);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const setState = React.useCallback((newStateOrUpdater: AppState | ((prevState: AppState) => AppState)) => {
+    const baseState = latestStateRef.current;
+    const newState = typeof newStateOrUpdater === 'function' ? newStateOrUpdater(baseState) : newStateOrUpdater;
+    const activeUid = userUidRef.current;
+    const stateWithTime = { ...newState, updatedAt: Date.now(), userId: activeUid || 'guest' };
+
+    latestStateRef.current = newState;
     setOptimisticState(stateWithTime);
 
     db.incomeState.put({ ...stateWithTime, id: 'main' }).then(() => {
-      if (user) {
+      if (userUidRef.current) {
+        hasPendingSyncRef.current = true;
         if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = setTimeout(() => {
+          syncTimeoutRef.current = null;
+          hasPendingSyncRef.current = false;
           syncWithFirebase().catch((e) => logger.error('Sync failed', e));
         }, 5000);
       }
     }).catch((e) => {
       logger.error('Failed to update db state', e);
     });
-  };
+  }, []);
+
+  const contextValue = React.useMemo(
+    () => ({ state, setState, isInitialized, hasLocalRecord }),
+    [state, setState, isInitialized, hasLocalRecord]
+  );
 
   return (
-    <IncomeContext.Provider value={{ state, setState, isInitialized, hasLocalRecord }}>
+    <IncomeContext.Provider value={contextValue}>
       {children}
     </IncomeContext.Provider>
   );

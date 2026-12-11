@@ -3,16 +3,16 @@ import { logger } from '../../lib/logger';
 import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, TaxYearSettings, AppSettings, Bank, DeletedRecord, ProductionCalendar } from '../../types';
 
 export class MyDepositsDB extends Dexie {
-  deposits!: Table<Deposit>;
-  cashAssets!: Table<CashAsset>;
-  investmentAssets!: Table<InvestmentAsset>;
-  cryptoAssets!: Table<CryptoAsset>;
-  taxYearSettings!: Table<TaxYearSettings>;
-  appSettings!: Table<AppSettings>;
-  banks!: Table<Bank>;
-  incomeState!: Table<any>;
-  calendarData!: Table<ProductionCalendar>;
-  deletedQueue!: Table<DeletedRecord>;
+  deposits!: Table<Deposit, string | number>;
+  cashAssets!: Table<CashAsset, string | number>;
+  investmentAssets!: Table<InvestmentAsset, string | number>;
+  cryptoAssets!: Table<CryptoAsset, string | number>;
+  taxYearSettings!: Table<TaxYearSettings, number>;
+  appSettings!: Table<AppSettings, string>;
+  banks!: Table<Bank, string | number>;
+  incomeState!: Table<any, string>;
+  calendarData!: Table<ProductionCalendar, number>;
+  deletedQueue!: Table<DeletedRecord, number>;
 
   constructor() {
     super('MyDepositsDB');

@@ -40,8 +40,7 @@ export function DropdownPortal({
   useEffect(() => {
     if (!isOpen) return;
 
-    let animationFrameId: number;
-    let isRunning = true;
+    let rafId: number | null = null;
 
     let lastTop: number | 'auto' = -9999;
     let lastBottom: number | 'auto' = 'auto';
@@ -100,24 +99,39 @@ export function DropdownPortal({
       }
     };
 
-    updatePosition();
-
-    const loop = () => {
-      if (!isRunning) return;
-      updatePosition();
-      animationFrameId = requestAnimationFrame(loop);
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        updatePosition();
+      });
     };
 
-    animationFrameId = requestAnimationFrame(loop);
+    updatePosition();
+    // One extra frame measurement after mount to catch initial modal spring/layout settle
+    scheduleUpdate();
 
-    window.addEventListener('resize', updatePosition, { passive: true });
-    window.addEventListener('scroll', updatePosition, { passive: true, capture: true });
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && targetRef.current) {
+      resizeObserver = new ResizeObserver(scheduleUpdate);
+      resizeObserver.observe(targetRef.current);
+    }
+
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true });
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', scheduleUpdate, { passive: true });
+    viewport?.addEventListener('scroll', scheduleUpdate, { passive: true });
 
     return () => {
-      isRunning = false;
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, { capture: true });
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate, { capture: true });
+      viewport?.removeEventListener('resize', scheduleUpdate);
+      viewport?.removeEventListener('scroll', scheduleUpdate);
     };
   }, [isOpen, targetRef, offset, align, minWidth]);
 

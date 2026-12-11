@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateProgressiveTaxDetailed } from './taxCalculator';
+import { calculateProgressiveTaxDetailed, calculateDepositInterestTax } from './taxCalculator';
 import { TaxBracket } from '../types';
 
 const mockBrackets: Record<number, TaxBracket[]> = {
@@ -63,3 +63,72 @@ test('calculateProgressiveTaxDetailed: applies deduction correctly', () => {
   
   assert.equal(result.tax, 327_000);
 });
+
+test('calculateProgressiveTaxDetailed: treats null limit from JSON/Firestore as open-ended Infinity', () => {
+  const serializedBrackets: Record<number, TaxBracket[]> = {
+    2026: [
+      { limit: 2_400_000, rate: 0.13, label: '13%' },
+      { limit: null as unknown as number, rate: 0.15, label: '15%' }
+    ]
+  };
+  const result = calculateProgressiveTaxDetailed(3_000_000, 2026, serializedBrackets);
+  assert.equal(result.tax, 402_000);
+  assert.equal(result.brackets.length, 2);
+  assert.equal(result.brackets[1].amount, 600_000);
+});
+
+test('calculateProgressiveTaxDetailed: guards against non-monotonic limits, NaN, and negative inputs', () => {
+  const disorderedBrackets: Record<number, TaxBracket[]> = {
+    2026: [
+      { limit: 5_000_000, rate: 0.13, label: '13%' },
+      { limit: 3_000_000, rate: 0.15, label: '15%' },
+      { limit: Infinity, rate: 0.18, label: '18%' }
+    ]
+  };
+  const resDisordered = calculateProgressiveTaxDetailed(6_000_000, 2026, disorderedBrackets);
+  // First bracket takes 5M at 13% = 650k; second bracket width clamped to 0; third takes remaining 1M at 18% = 180k
+  assert.equal(resDisordered.tax, 830_000);
+
+  assert.equal(calculateProgressiveTaxDetailed(Number.NaN, 2026, mockBrackets).tax, 0);
+  assert.equal(calculateProgressiveTaxDetailed(-100_000, 2026, mockBrackets).tax, 0);
+  assert.equal(calculateProgressiveTaxDetailed(1_000_000, 2026, mockBrackets, Number.NaN).tax, 130_000);
+});
+
+test('calculateProgressiveTaxDetailed: rounds NDFL to whole rubles per Art. 52.6 NK RF without bracket drift', () => {
+  // 100_003 * 0.13 = 13_000.39 -> rounds down to 13_000
+  assert.equal(calculateProgressiveTaxDetailed(100_003, 2026, mockBrackets).tax, 13_000);
+  // 100_004 * 0.13 = 13_000.52 -> rounds up to 13_001
+  assert.equal(calculateProgressiveTaxDetailed(100_004, 2026, mockBrackets).tax, 13_001);
+
+  // Multi-bracket fractional base: 2_400_003.33 -> 2_400_000 * 0.13 (312_000) + 3.33 * 0.15 (0.4995 -> 0)
+  const resLow = calculateProgressiveTaxDetailed(2_400_003.33, 2026, mockBrackets);
+  assert.equal(resLow.tax, 312_000);
+  assert.ok(resLow.brackets.every((b) => Number.isInteger(b.tax)));
+  assert.equal(resLow.brackets.reduce((s, b) => s + b.tax, 0), resLow.tax);
+
+  // Multi-bracket fractional base crossing >= 0.50: 2_400_004 * 0.15 excess = 0.60 -> +1 ruble
+  const resHigh = calculateProgressiveTaxDetailed(2_400_004, 2026, mockBrackets);
+  assert.equal(resHigh.tax, 312_001);
+  assert.ok(resHigh.brackets.every((b) => Number.isInteger(b.tax)));
+  assert.equal(resHigh.brackets.reduce((s, b) => s + b.tax, 0), resHigh.tax);
+});
+
+test('calculateDepositInterestTax: applies separate passive scale (2.4M in 2025+, 5M in <=2024) and whole-ruble rounding', () => {
+  // 2025+ below 2.4M threshold -> 13%
+  assert.equal(calculateDepositInterestTax(500_000, 2026, 13), 65_000);
+  // 2025+ above 2.4M threshold -> 13% up to 2.4M (312_000) + 15% on 600k excess (90_000) = 402_000
+  assert.equal(calculateDepositInterestTax(3_000_000, 2026, 13), 402_000);
+  // <=2024 threshold is 5M -> 3M taxed purely at 13% (390_000); 6M -> 5M*13% + 1M*15% = 800_000
+  assert.equal(calculateDepositInterestTax(3_000_000, 2024, 13), 390_000);
+  assert.equal(calculateDepositInterestTax(6_000_000, 2024, 13), 800_000);
+  // Explicit configured rate >= 15% is respected (never lowered)
+  assert.equal(calculateDepositInterestTax(1_000_000, 2026, 15), 150_000);
+  // Whole-ruble rounding on fractional deposit interest
+  assert.equal(calculateDepositInterestTax(100_004, 2026, 13), 13_001);
+  // Non-positive and NaN guards
+  assert.equal(calculateDepositInterestTax(0, 2026, 13), 0);
+  assert.equal(calculateDepositInterestTax(-50_000, 2026, 13), 0);
+  assert.equal(calculateDepositInterestTax(Number.NaN, 2026, 13), 0);
+});
+
+

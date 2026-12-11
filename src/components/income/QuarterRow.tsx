@@ -4,6 +4,7 @@ import { CalculatedTableInput } from '../ui/CalculatedTableInput';
 import { MonthRow } from './MonthRow';
 import { YearData, CalculatedMonth, MonthData, YearDataV2 } from '../../types/index';
 import { formatCurrency } from '../../lib/taxCalculator';
+import { calculateQuarterBonus } from '../../lib/incomeCalculations';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
 import { cn } from '../../lib/utils';
 
@@ -14,6 +15,7 @@ interface QuarterRowProps {
   activeYearData: YearData;
   v2Data: YearDataV2;
   calculatedMonths: CalculatedMonth[];
+  quarterKrd?: number;
   handleQuarterChange: (qIndex: number, field: 'bonusCoef' | 'bonusAmount', value: number) => void;
   handleMonthChange: (mIndex: number, field: keyof MonthData, value: number) => void;
   onValueChange: (monthIndex: number, colId: string, value: number) => void;
@@ -28,6 +30,7 @@ export const QuarterRow = React.memo(({
   activeYearData,
   v2Data,
   calculatedMonths,
+  quarterKrd = 1,
   handleQuarterChange,
   handleMonthChange,
   onValueChange,
@@ -39,7 +42,6 @@ export const QuarterRow = React.memo(({
   const qGross = qMonths.reduce((sum, m) => sum + m.gross, 0);
   const qNet13 = qMonths.reduce((sum, m) => sum + m.net13, 0);
 
-  const formatVal = (val: number) => <span className="tabular-nums"><PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val)}</PrivacyBlur></span>;
   const formatValNoSymbol = (val: number) => <span className="tabular-nums"><PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val).replace(/\s?[₽|RUB]$/i, '')}</PrivacyBlur></span>;
 
   return (
@@ -53,7 +55,7 @@ export const QuarterRow = React.memo(({
                 {q.name}
               </span>
               {v2Data.settings?.showQuarterly && (
-                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[9px] xl:text-[10px] font-bold bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400 border border-primary-100 dark:border-primary-500/20 leading-none">
+                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400 border border-primary-100 dark:border-primary-500/20 leading-none">
                   {v2Data.settings?.quarterCalcType === 'percent' ? '%' : v2Data.settings?.quarterCalcType === 'coef' ? 'Кф' : '₽'}
                 </span>
               )}
@@ -65,13 +67,8 @@ export const QuarterRow = React.memo(({
               {v2Data.settings?.showQuarterly ? (() => {
                 const qType = v2Data.settings?.quarterCalcType || 'rub';
                 const val = activeYearData.quarters?.[qIndex]?.bonusAmount || 0;
-                let computedVal = val;
                 const calcBase = activeYearData.bonusBase || 0;
-                if (qType === 'percent') {
-                  computedVal = calcBase * (val / 100);
-                } else if (qType === 'coef') {
-                  computedVal = calcBase * val;
-                }
+                const computedVal = calculateQuarterBonus(calcBase, val, qType, quarterKrd, true);
 
                 return (
                   <div className="group/cell relative">
@@ -90,7 +87,7 @@ export const QuarterRow = React.memo(({
                         <CalculatedTableInput 
                           value={val} 
                           computedValue={computedVal}
-                          baseAmount={calcBase}
+                          baseAmount={calcBase * quarterKrd}
                           onChange={(v) => handleQuarterChange(qIndex, 'bonusAmount', v)} 
                           type={qType as any} 
                           label={`Премия за ${q.name}`} 

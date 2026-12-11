@@ -44,6 +44,33 @@ export const emitSyncEvent = (status: 'syncing' | 'success' | 'error', error?: a
   window.dispatchEvent(new CustomEvent('app:sync', { detail: { status, error } }));
 };
 
+export function buildFirestoreDocId(userId: string | null | undefined, id: string | number): string {
+  if (!userId) return String(id);
+  if (typeof id === 'number') {
+    return `${userId}_${id}`;
+  }
+  if (typeof id === 'string' && !id.startsWith(userId) && !Number.isNaN(Number(id))) {
+    return `${userId}_${id}`;
+  }
+  return String(id);
+}
+
+export async function deleteSyncedAsset(
+  collectionName: 'cashAssets' | 'investmentAssets' | 'cryptoAssets',
+  id: string | number
+): Promise<void> {
+  await db[collectionName].delete(id);
+  const user = auth.currentUser;
+  const firestoreDocId = buildFirestoreDocId(user?.uid, id);
+  await db.deletedQueue.add({
+    collection: collectionName,
+    docId: firestoreDocId,
+    timestamp: Date.now(),
+  });
+  emitSyncEvent('syncing');
+  syncWithFirebase().catch(logger.error);
+}
+
 let activeUnsubscribers: (() => void)[] = [];
 
 export function stopRealTimeSync() {
@@ -250,111 +277,102 @@ export async function syncWithFirebase() {
         return val;
       };
 
+      const pushAndSyncAssetCollection = async <
+        T extends { id?: string | number; userId?: string; updatedAt?: number }
+      >(
+        collectionName: 'cashAssets' | 'investmentAssets' | 'cryptoAssets',
+        table: typeof db.cashAssets | typeof db.investmentAssets | typeof db.cryptoAssets,
+        buildPayload: (data: Omit<T, 'id'>, updatedAt: number) => Record<string, unknown>,
+        customMapper?: (data: any, localId: string | number) => any
+      ) => {
+        const localItems = (await (table as any).toArray()) as T[];
+        if (localItems.length > 0) {
+          const remoteMap = new Map<string, any>();
+          try {
+            const snap = await getDocs(query(collection(firestore, collectionName), where('userId', '==', user.uid)));
+            snap.forEach((d) => remoteMap.set(d.id, d.data()));
+          } catch {
+            // Ignore offline prefetch errors; individual writes below report non-offline failures
+          }
+          for (const item of localItems) {
+            if (item.userId !== user.uid) {
+              item.userId = user.uid;
+              await (table as any).put({ ...item });
+            }
+            const { id, ...data } = item;
+            const firestoreDocId =
+              typeof id === 'number' ? `${user.uid}_${id}` : String(id || user.uid + '_' + Date.now());
+            try {
+              const remoteUpdate = remoteMap.get(firestoreDocId)?.updatedAt || 0;
+              const localUpdate = item.updatedAt || 0;
+              if (localUpdate > remoteUpdate || (localUpdate === 0 && !remoteMap.has(firestoreDocId))) {
+                const effectiveUpdatedAt = localUpdate === 0 ? Date.now() : localUpdate;
+                await setDoc(
+                  doc(firestore, collectionName, firestoreDocId),
+                  stripUndefined(buildPayload(data as Omit<T, 'id'>, effectiveUpdatedAt)),
+                  { merge: true }
+                );
+              }
+            } catch (error) {
+              const errRes = handleFirestoreError(error, OperationType.SET, collectionName);
+              if (!errRes?.isOfflineError) hasErrors = true;
+            }
+          }
+        }
+        await syncCollection(collectionName, table, collectionName, customMapper);
+      };
+
       // Run syncs in parallel
       await Promise.allSettled([
         // Cash Assets
-        (async () => {
-          const localCash = await db.cashAssets.toArray();
-          if (localCash.length > 0) {
-            const remoteCashMap = new Map();
-            try { const snap = await getDocs(query(collection(firestore, 'cashAssets'), where('userId', '==', user.uid))); snap.forEach((d) => remoteCashMap.set(d.id, d.data())); } catch {}
-            for (const cash of localCash) {
-              if (cash.userId !== user.uid) {
-                cash.userId = user.uid;
-                await db.cashAssets.put({...cash});
-              }
-              const { id, ...data } = cash;
-              const path = 'cashAssets';
-              const firestoreDocId = typeof id === 'number' ? `${user.uid}_${id}` : String(id || user.uid + '_' + Date.now());
-              try {
-                const remoteCashUpdate = remoteCashMap.get(firestoreDocId)?.updatedAt || 0;
-                const localCashUpdate = cash.updatedAt || 0;
-                if (localCashUpdate > remoteCashUpdate || (localCashUpdate === 0 && !remoteCashMap.has(firestoreDocId))) {
-                  await setDoc(doc(firestore, path, firestoreDocId), stripUndefined({
-                    ...data,
-                    exchangeRateOnOpen: data.exchangeRateOnOpen ?? deleteField(),
-                    currency: data.currency || 'RUB',
-                    userId: user.uid,
-                    isDeleted: deleteField(),
-                    updatedAt: localCashUpdate === 0 ? Date.now() : localCashUpdate
-                  }), { merge: true });
-                }
-              } catch (error) {
-                const errRes = handleFirestoreError(error, OperationType.SET, path);
-            if (!errRes?.isOfflineError) hasErrors = true;
-              }
-            }
-          }
-          await syncCollection('cashAssets', db.cashAssets, 'cashAssets');
-        })(),
+        pushAndSyncAssetCollection<CashAsset>(
+          'cashAssets',
+          db.cashAssets,
+          (data, updatedAt) => ({
+            ...data,
+            exchangeRateOnOpen: data.exchangeRateOnOpen ?? deleteField(),
+            purchaseDate: data.purchaseDate ?? deleteField(),
+            currency: data.currency || 'RUB',
+            userId: user.uid,
+            isDeleted: deleteField(),
+            updatedAt,
+          })
+        ),
 
         // Investment Assets
-        (async () => {
-          const localInv = await db.investmentAssets.toArray();
-          if (localInv.length > 0) {
-            const remoteInvMap = new Map();
-            try { const snap = await getDocs(query(collection(firestore, 'investmentAssets'), where('userId', '==', user.uid))); snap.forEach((d) => remoteInvMap.set(d.id, d.data())); } catch {}
-            for (const inv of localInv) {
-              if (inv.userId !== user.uid) {
-                inv.userId = user.uid;
-                await db.investmentAssets.put({...inv});
-              }
-              const { id, ...data } = inv;
-              const path = 'investmentAssets';
-              const firestoreDocId = typeof id === 'number' ? `${user.uid}_${id}` : String(id || user.uid + '_' + Date.now());
-              try {
-                const remoteInvUpdate = remoteInvMap.get(firestoreDocId)?.updatedAt || 0;
-                const localInvUpdate = inv.updatedAt || 0;
-                if (localInvUpdate > remoteInvUpdate || (localInvUpdate === 0 && !remoteInvMap.has(firestoreDocId))) {
-                  await setDoc(doc(firestore, path, firestoreDocId), stripUndefined({
-                    ...data, currency: data.currency || 'RUB', userId: user.uid, isDeleted: deleteField(), updatedAt: localInvUpdate === 0 ? Date.now() : localInvUpdate
-                  }), { merge: true });
-                }
-              } catch (error) {
-                const errRes = handleFirestoreError(error, OperationType.SET, path);
-            if (!errRes?.isOfflineError) hasErrors = true;
-              }
-            }
-          }
-          await syncCollection('investmentAssets', db.investmentAssets, 'investmentAssets', (remoteData, localId) => ({
-            ...remoteData, id: localId, startDate: parseDate(remoteData.startDate)
-          }));
-        })(),
+        pushAndSyncAssetCollection<InvestmentAsset>(
+          'investmentAssets',
+          db.investmentAssets,
+          (data, updatedAt) => ({
+            ...data,
+            iisType: data.iisType ?? deleteField(),
+            deductionsReceived: data.deductionsReceived ?? deleteField(),
+            startDate: data.startDate ?? deleteField(),
+            currency: data.currency || 'RUB',
+            userId: user.uid,
+            isDeleted: deleteField(),
+            updatedAt,
+          }),
+          (remoteData, localId) => ({
+            ...remoteData,
+            id: localId,
+            startDate: parseDate(remoteData.startDate),
+          })
+        ),
 
         // Crypto Assets
-        (async () => {
-          const localCrypto = await db.cryptoAssets.toArray();
-          if (localCrypto.length > 0) {
-            const remoteCryptoMap = new Map();
-            try { const snap = await getDocs(query(collection(firestore, 'cryptoAssets'), where('userId', '==', user.uid))); snap.forEach((d) => remoteCryptoMap.set(d.id, d.data())); } catch {}
-            for (const crypto of localCrypto) {
-              if (crypto.userId !== user.uid) {
-                crypto.userId = user.uid;
-                await db.cryptoAssets.put({...crypto});
-              }
-              const { id, ...data } = crypto;
-              const path = 'cryptoAssets';
-              const firestoreDocId = typeof id === 'number' ? `${user.uid}_${id}` : String(id || user.uid + '_' + Date.now());
-              try {
-                const remoteCryptoUpdate = remoteCryptoMap.get(firestoreDocId)?.updatedAt || 0;
-                const localCryptoUpdate = crypto.updatedAt || 0;
-                if (localCryptoUpdate > remoteCryptoUpdate || (localCryptoUpdate === 0 && !remoteCryptoMap.has(firestoreDocId))) {
-                  await setDoc(doc(firestore, path, firestoreDocId), stripUndefined({
-                    ...data,
-                    purchaseRate: data.purchaseRate ?? deleteField(),
-                    userId: user.uid,
-                    isDeleted: deleteField(),
-                    updatedAt: localCryptoUpdate === 0 ? Date.now() : localCryptoUpdate
-                  }), { merge: true });
-                }
-              } catch (error) {
-                const errRes = handleFirestoreError(error, OperationType.SET, path);
-            if (!errRes?.isOfflineError) hasErrors = true;
-              }
-            }
-          }
-          await syncCollection('cryptoAssets', db.cryptoAssets, 'cryptoAssets');
-        })(),
+        pushAndSyncAssetCollection<CryptoAsset>(
+          'cryptoAssets',
+          db.cryptoAssets,
+          (data, updatedAt) => ({
+            ...data,
+            purchaseRate: data.purchaseRate ?? deleteField(),
+            purchaseDate: data.purchaseDate ?? deleteField(),
+            userId: user.uid,
+            isDeleted: deleteField(),
+            updatedAt,
+          })
+        ),
 
         // Deposits
         (async () => {

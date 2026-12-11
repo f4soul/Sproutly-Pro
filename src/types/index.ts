@@ -149,8 +149,6 @@ export interface CashAsset {
   updatedAt?: number;
 }
 
-export type CryptoTicker = 'USDT' | 'BTC' | 'ETH' | 'TON' | 'CUSTOM';
-
 export interface CryptoAsset {
   id?: string | number;
   userId?: string;
@@ -158,7 +156,7 @@ export interface CryptoAsset {
   quantity: number; // количество монет/токенов в портфеле
   amount: number; // вложено в рублях (себестоимость), по аналогии с InvestmentAsset.amount
   purchaseRate?: number; // курс покупки (в ₽ для USDT, в USDT для остальных монет)
-  currentValue?: number; // текущая рублёвая оценка позиции, вводится вручную (курс крипты не публикует ЦБ РФ, авто-конвертации нет)
+  currentValue?: number; // legacy fallback рублёвой оценки позиции (сохранено для совместимости старых записей при отсутствии котировок)
   comment?: string;
   purchaseDate?: string; // Дата приобретения актива, в формате YYYY-MM-DD
   isArchived?: boolean;

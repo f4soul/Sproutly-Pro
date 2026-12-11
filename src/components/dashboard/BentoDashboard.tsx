@@ -249,7 +249,7 @@ export function BentoDashboard({
       totalNormDays,
       totalWorkingHours,
     };
-  }, [deposits, selectedYear, taxSettings, state, cryptoAssets, cryptoRates, rates]);
+  }, [deposits, cashAssets, investmentAssets, selectedYear, taxSettings, state, cryptoAssets, cryptoRates, rates]);
 
   const incomeChartData = [
     {

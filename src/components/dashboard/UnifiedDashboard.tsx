@@ -1,15 +1,18 @@
-import React, { useState, useMemo, useTransition } from 'react';
+import React, { useState, useCallback, useTransition } from 'react';
 import { LayoutDashboard, HandCoins, Landmark, Calendar } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BentoDashboard } from './BentoDashboard';
 import { DepositsDashboard } from './DepositsDashboard';
 import { ChartsSection } from './ChartsSection';
 import { YearSummary } from '../income/YearSummary';
-import { Deposit, CashAsset, TaxYearSettings, AppSettings, AppState } from '../../types';
-import { calculateProgressiveTaxDetailed } from '../../lib/taxCalculator';
-import { calculateYearTotals } from '../../lib/helpers';
+import { TaxReferenceModal } from '../income/TaxReferenceModal';
+import { Deposit, CashAsset, TaxYearSettings, AppSettings } from '../../types';
+import { DEFAULT_TAX_BRACKETS } from '../../lib/constants';
 import { cn } from '../../lib/utils';
 import { useIncome } from '../../context/IncomeContext';
+import { useIncomeTotals } from '../../hooks/useIncomeTotals';
+import { showToast } from '../../lib/toast';
+import { logger } from '../../lib/logger';
 
 interface UnifiedDashboardProps {
   deposits: Deposit[];
@@ -24,62 +27,48 @@ interface UnifiedDashboardProps {
 
 type SubTab = 'dashboard' | 'income' | 'deposits';
 
-const DASHBOARD_CONTAINER_VARIANTS = {
-  hidden: { opacity: 1 },
-  show: {
-    opacity: 1,
-    transition: {
-      duration: 0.3
-    }
-  }
-};
-
-const DASHBOARD_ITEM_VARIANTS = {
-  hidden: { opacity: 0, y: 0 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] } }
-} as const;
-
 export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets = [], cryptoAssets = [], taxSettings, appSettings, isPrivate, setIsPrivate }: UnifiedDashboardProps) {
   const { state, setState } = useIncome();
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('dashboard');
-  const [isPending, startTransition] = useTransition();
-  
+  const [, startTransition] = useTransition();
+  const [isTaxInfoModalOpen, setIsTaxInfoModalOpen] = useState(false);
+
   const currentYear = new Date().getFullYear();
   const selectedYear = state.activeYear;
-  
+
   const [showYearDropdown, setShowYearDropdown] = useState(false);
 
   const activeYearData = state.years[selectedYear] || state.years[currentYear];
+  const prevYear = state.years[selectedYear - 1] ? selectedYear - 1 : null;
+  const prevYearData = prevYear !== null ? state.years[prevYear] : undefined;
 
-  const calculatedMonths = useMemo(() => {
-    if (!activeYearData) return [];
-    return activeYearData.months.map((m, index) => {
-      const base = m.factDays < m.normDays ? m.salary * (m.factDays / m.normDays) : m.salary;
-      let bonus = 0;
-      if (index % 3 === 2) {
-        const qIndex = Math.floor(index / 3);
-        bonus += activeYearData.quarters?.[qIndex]?.bonusAmount || 0;
-      }
-      const gross = base + bonus;
-      return { ...m, gross };
-    });
-  }, [activeYearData]);
+  const { yearlyTotals, grossDiff, netDiff } = useIncomeTotals({
+    activeYear: selectedYear,
+    activeYearData,
+    prevYearData,
+    deposits,
+    taxSettings,
+    taxBrackets: state.taxBrackets,
+  });
 
-  const yearlyTotals = useMemo(() => {
-    if (!activeYearData) return null;
-    const totalGrossMonths = calculatedMonths.reduce((sum, m) => sum + m.gross, 0);
-    const totalGross = totalGrossMonths + (activeYearData.annualBonusAmount || 0) + (activeYearData.extraBonusAmount || 0) + (activeYearData.additionalIncome || 0);
-    const { tax: progressiveTax, brackets } = calculateProgressiveTaxDetailed(totalGross, selectedYear, state.taxBrackets);
-    const finalNet = totalGross - progressiveTax;
-    const effectiveRate = totalGross > 0 ? (progressiveTax / totalGross) * 100 : 0;
-    return { totalGross, progressiveTax, finalNet, effectiveRate, brackets };
-  }, [calculatedMonths, activeYearData, selectedYear, state.taxBrackets]);
+  const handleCopy = useCallback(async (val: number) => {
+    try {
+      const rounded = Number.isFinite(val) ? Math.round(val * 100) / 100 : 0;
+      await navigator.clipboard.writeText(rounded.toString());
+      showToast('Сумма скопирована');
+    } catch (err) {
+      logger.error('Failed to copy dashboard income value:', err);
+      showToast('Не удалось скопировать сумму', 'error');
+    }
+  }, []);
 
   const tabs = [
     { id: 'dashboard', label: 'Сводка', icon: LayoutDashboard },
     { id: 'income', label: 'Доходы', icon: HandCoins },
     { id: 'deposits', label: 'Вклады', icon: Landmark },
   ];
+
+  const sortedYears = Object.keys(state.years).map(Number).sort((a, b) => b - a);
 
   return (
     <div id="unified-dashboard-content" className="space-y-6 lg:space-y-8 w-full min-w-0 flex flex-col relative max-w-6xl mx-auto">
@@ -104,7 +93,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                   <span className="uppercase tracking-widest truncate">{tab.label}</span>
                 </span>
                 {activeSubTab === tab.id && (
-                  <motion.div 
+                  <motion.div
                     layoutId="activeTabPill"
                     className="absolute inset-0 bg-white dark:bg-slate-900 rounded-[10px] shadow-sm border border-slate-200/50 dark:border-white/[0.05] z-10"
                     transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}
@@ -133,7 +122,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
               <AnimatePresence>
                 {showYearDropdown && (
                   <>
-                    <motion.div 
+                    <motion.div
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -146,24 +135,23 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                       exit={{ opacity: 0, scale: 0.95, y: 5 }}
                       className="absolute right-0 top-full mt-2 w-32 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden outline-none p-1.5 flex flex-col gap-1"
                     >
-                      {Object.keys(state.years).sort().reverse().map(y => (
+                      {sortedYears.map(yearNum => (
                         <button
-                          key={y}
+                          key={yearNum}
                           onClick={() => {
-                            const newYear = Number(y);
                             setShowYearDropdown(false);
                             startTransition(() => {
-                              setState(prev => ({ ...prev, activeYear: newYear }));
+                              setState(prev => ({ ...prev, activeYear: yearNum }));
                             });
                           }}
                           className={cn(
                             "w-full px-4 py-2.5 text-left text-xs font-bold rounded-xl transition-colors",
-                            selectedYear === Number(y)
+                            selectedYear === yearNum
                               ? "bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400"
                               : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50"
                           )}
                         >
-                          {y} год
+                          {yearNum} год
                         </button>
                       ))}
                     </motion.div>
@@ -185,49 +173,57 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
             className="w-full"
           >
             {activeSubTab === 'dashboard' && (
-              <BentoDashboard 
-                deposits={deposits} 
+              <BentoDashboard
+                deposits={deposits}
                 cashAssets={cashAssets}
                 investmentAssets={investmentAssets}
                 cryptoAssets={cryptoAssets}
-                taxSettings={taxSettings} 
-                appSettings={appSettings} 
+                taxSettings={taxSettings}
+                appSettings={appSettings}
                 isPrivate={isPrivate}
                 setIsPrivate={setIsPrivate}
               />
             )}
 
-            {activeSubTab === 'income' && yearlyTotals && (
+            {activeSubTab === 'income' && activeYearData && (
               <div className="flex flex-col gap-6">
-                <YearSummary 
-                  yearlyTotals={yearlyTotals as any} 
-                  netDiff={null} 
-                  grossDiff={null} 
-                  prevYear={null} 
-                  handleCopy={() => {}} 
+                <YearSummary
+                  yearlyTotals={yearlyTotals}
+                  netDiff={netDiff}
+                  grossDiff={grossDiff}
+                  prevYear={prevYear}
+                  handleCopy={handleCopy}
+                  onShowTaxInfo={() => setIsTaxInfoModalOpen(true)}
                   isPrivate={isPrivate}
                 />
-                <ChartsSection yearlyTotals={yearlyTotals as any} isPrivate={isPrivate} />
+                <ChartsSection yearlyTotals={yearlyTotals} isPrivate={isPrivate} />
               </div>
             )}
 
             {activeSubTab === 'deposits' && (
-              <DepositsDashboard 
-                deposits={deposits} 
-                taxSettings={taxSettings} 
-                selectedYear={selectedYear} 
+              <DepositsDashboard
+                deposits={deposits}
+                taxSettings={taxSettings}
+                selectedYear={selectedYear}
                 onYearChange={(year) => {
                   startTransition(() => {
                     setState(prev => ({ ...prev, activeYear: year }));
                   });
-                }} 
-                appSettings={appSettings} 
+                }}
+                appSettings={appSettings}
                 isPrivate={isPrivate}
               />
             )}
           </motion.div>
         </AnimatePresence>
       </div>
+
+      <TaxReferenceModal
+        isOpen={isTaxInfoModalOpen}
+        onClose={() => setIsTaxInfoModalOpen(false)}
+        year={selectedYear}
+        brackets={state.taxBrackets[selectedYear] || DEFAULT_TAX_BRACKETS[2025]}
+      />
     </div>
   );
 }

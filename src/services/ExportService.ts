@@ -1,8 +1,23 @@
 import { logger } from '../lib/logger';
 import type { jsPDF as JsPDFType } from "jspdf";
-import { formatCurrency } from "../lib/taxCalculator";
+import { formatCurrency, calculateProgressiveTaxDetailed } from "../lib/taxCalculator";
 import type * as XLSXTypes from "xlsx-js-style";
-import { Deposit, MonthData, CashAsset, InvestmentAsset, CryptoAsset, YearData } from '../types';
+import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, YearData, TaxBracket, CalculatedMonth, YearlyTotals } from '../types';
+import { calculateIncomeSchedule } from '../lib/incomeCalculations';
+import { buildIncomeExportRows, IncomeExportOptions, roundMoney } from '../lib/incomeExportUtils';
+import { MONTH_NAMES } from '../lib/constants';
+
+export { buildIncomeExportRows };
+export type { IncomeExportOptions };
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 
 function styleHeaderRow(XLSX: any, sheet: any, colCount: number) {
@@ -185,64 +200,48 @@ export const exportOverviewToXLSX = async (data: any, year: number) => {
   }
 };
 
-export const exportIncomeToXLSX = async (months: any[], year: number, totals: any) => {
+export const exportIncomeToXLSX = async (
+  months: CalculatedMonth[],
+  year: number,
+  totals: Partial<YearlyTotals>,
+  options?: IncomeExportOptions
+) => {
   const XLSX = await import('xlsx-js-style');
   const toastId = 'export-income-xlsx';
   try {
     showToast('Формирование доходов XLSX...', 'loading', { id: toastId, duration: Infinity });
-    const monthNames = [
-      'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-      'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
-    ];
-    
-    const data = months.map((m, i) => ({
-      'Месяц': monthNames[i] || '',
-      'Дни (Норма)': m.normDays,
-      'Дни (Факт)': m.factDays,
-      'Оклад (Gross)': m.base,
-      'Премия (Gross)': m.bonus,
-      'Итого (Gross)': m.gross,
-      'Налог (13%)': m.tax13,
-      'На руки (Net)': m.net13
-    }));
+    const { rows, rubColIndices } = buildIncomeExportRows(months, totals, options);
 
-    // Add totals row
-    data.push({
-      'Месяц': 'ИТОГО',
-      'Дни (Норма)': '',
-      'Дни (Факт)': '',
-      'Оклад (Gross)': '',
-      'Премия (Gross)': '',
-      'Итого (Gross)': totals.totalGross,
-      'Налог (13%)': totals.progressiveTax,
-      'На руки (Net)': totals.finalNet
-    } as any);
-
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    
-    applyRubFormat(XLSX, worksheet, [3, 4, 5, 6, 7]);
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    applyRubFormat(XLSX, worksheet, rubColIndices);
     worksheet['!freeze'] = { xSplit: 0, ySplit: 1, topLeftCell: "A2", activePane: "bottomLeft", state: "frozen" } as any;
+    worksheet['!cols'] = autoFitColumns(rows).map((col, idx) => ({ wch: Math.max(col.wch, idx === 0 ? 18 : 14) }));
+    worksheet['!autofilter'] = { ref: worksheet['!ref'] || 'A1:A1' };
+    styleHeaderRow(XLSX, worksheet, Object.keys(rows[0] || {}).length);
+    if (worksheet['!ref']) {
+      styleDataBorders(XLSX, worksheet, XLSX.utils.decode_range(worksheet['!ref']));
+    }
 
-    worksheet['!cols'] = [
-      { wch: 15 }, // Месяц
-      { wch: 15 }, // Дни Норма
-      { wch: 15 }, // Дни Факт
-      { wch: 15 }, // Оклад
-      { wch: 15 }, // Премия
-      { wch: 15 }, // Итого
-      { wch: 15 }, // Налог
-      { wch: 15 }  // На руки
-    ];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, `Доходы ${year}`);
     XLSX.writeFile(workbook, `income_export_${year}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
     showToast('Доходы успешно экспортированы в XLSX', 'success', { id: toastId });
-  } catch {
+  } catch (error) {
+    logger.error('Error exporting income to XLSX:', error);
     showToast('Ошибка при экспорте доходов', 'error', { id: toastId });
   }
 };
 
-export const buildExportContainer = async (elementId: string | null, summary?: any, deposits?: Deposit[], incomeData?: { months: any[], totals: any }) => {
+export interface IncomePdfExportData {
+  months: CalculatedMonth[];
+  totals: Partial<YearlyTotals>;
+  year?: number;
+  annualBonusGross?: number;
+  extraAnnualBonusGross?: number;
+  additionalIncome?: number;
+}
+
+export const buildExportContainer = async (elementId: string | null, summary?: any, deposits?: Deposit[], incomeData?: IncomePdfExportData) => {
   const isDark = document.documentElement.classList.contains('dark');
   const backgroundColor = isDark ? '#0f172a' : '#ffffff';
   const textColor = isDark ? '#f8fafc' : '#0f172a';
@@ -285,7 +284,9 @@ export const buildExportContainer = async (elementId: string | null, summary?: a
 
   const titleContainer = document.createElement('div');
   const title = document.createElement('h1');
-  title.innerText = deposits && !summary ? 'ОТЧЕТ: ВКЛАДЫ' : (incomeData ? 'ОТЧЕТ: ДОХОДЫ' : 'ФИНАНСОВЫЙ ОТЧЕТ');
+  title.innerText = deposits && !summary
+    ? 'ОТЧЕТ: ВКЛАДЫ'
+    : (incomeData ? `ОТЧЕТ: ДОХОДЫ${incomeData.year ? ` (${incomeData.year})` : ''}` : 'ФИНАНСОВЫЙ ОТЧЕТ');
   title.style.fontSize = '28px';
   title.style.fontWeight = '900';
   title.style.letterSpacing = '-1px';
@@ -332,8 +333,8 @@ export const buildExportContainer = async (elementId: string | null, summary?: a
       div.style.borderRadius = '16px';
       div.style.border = `1px solid ${borderColor}`;
       div.innerHTML = `
-        <p style="font-size: 10px; font-weight: 800; text-transform: uppercase; opacity: 0.5; margin-bottom: 8px;">${label}</p>
-        <p style="font-size: 20px; font-weight: 900; color: ${color};">${value}</p>
+        <p style="font-size: 10px; font-weight: 800; text-transform: uppercase; opacity: 0.5; margin-bottom: 8px;">${escapeHtml(label)}</p>
+        <p style="font-size: 20px; font-weight: 900; color: ${color};">${escapeHtml(value)}</p>
       `;
       return div;
     };
@@ -398,24 +399,66 @@ export const buildExportContainer = async (elementId: string | null, summary?: a
     table.appendChild(thead);
 
     const tbody = document.createElement('tbody');
-    const monthNames = [
-      'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-      'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
-    ];
+    let totalBase = 0;
+    let totalBonus = 0;
+
     incomeData.months.forEach((m, index) => {
+      totalBase += m.base || 0;
+      totalBonus += m.bonus || 0;
       const row = document.createElement('tr');
       row.style.borderBottom = `1px solid ${borderColor}`;
       row.innerHTML = `
-        <td style="padding: 12px 8px 12px 0; font-weight: 700;">${monthNames[index] || ''}</td>
-        <td style="padding: 12px 8px;">${m.normDays} / ${m.factDays}</td>
-        <td style="padding: 12px 8px;">${formatCurrency(m.base || 0).replace(/\s?[₽|RUB]$/i, '')} ₽</td>
-        <td style="padding: 12px 8px;">${formatCurrency(m.bonus || 0).replace(/\s?[₽|RUB]$/i, '')} ₽</td>
-        <td style="padding: 12px 8px;">${formatCurrency(m.gross || 0).replace(/\s?[₽|RUB]$/i, '')} ₽</td>
-        <td style="padding: 12px 8px; color: #ef4444;">${formatCurrency(m.tax13 || 0).replace(/\s?[₽|RUB]$/i, '')} ₽</td>
-        <td style="padding: 12px 0 12px 8px; color: #3b82f6; font-weight: 800;">${formatCurrency(m.net13 || 0).replace(/\s?[₽|RUB]$/i, '')} ₽</td>
+        <td style="padding: 12px 8px 12px 0; font-weight: 700;">${escapeHtml(MONTH_NAMES[index] || '')}</td>
+        <td style="padding: 12px 8px;">${Number(m.normDays) || 0} / ${Number(m.factDays) || 0}</td>
+        <td style="padding: 12px 8px;">${escapeHtml(formatCurrency(m.base || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 8px;">${escapeHtml(formatCurrency(m.bonus || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 8px;">${escapeHtml(formatCurrency(m.gross || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 8px; color: #ef4444;">${escapeHtml(formatCurrency(m.tax13 || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 0 12px 8px; color: #3b82f6; font-weight: 800;">${escapeHtml(formatCurrency(m.net13 || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
       `;
       tbody.appendChild(row);
     });
+
+    const appendExtraPdfRow = (label: string, amount: number) => {
+      totalBonus += amount;
+      const row = document.createElement('tr');
+      row.style.borderBottom = `1px solid ${borderColor}`;
+      row.innerHTML = `
+        <td style="padding: 12px 8px 12px 0; font-weight: 700;">${escapeHtml(label)}</td>
+        <td style="padding: 12px 8px; opacity: 0.5;">—</td>
+        <td style="padding: 12px 8px; opacity: 0.5;">—</td>
+        <td style="padding: 12px 8px;">${escapeHtml(formatCurrency(amount).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 8px;">${escapeHtml(formatCurrency(amount).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+        <td style="padding: 12px 8px; opacity: 0.5;">—</td>
+        <td style="padding: 12px 0 12px 8px; opacity: 0.5;">—</td>
+      `;
+      tbody.appendChild(row);
+    };
+
+    if ((incomeData.annualBonusGross || 0) > 0) {
+      appendExtraPdfRow('Годовая премия', incomeData.annualBonusGross || 0);
+    }
+    if ((incomeData.extraAnnualBonusGross || 0) > 0) {
+      appendExtraPdfRow('Доп. премия', incomeData.extraAnnualBonusGross || 0);
+    }
+    if ((incomeData.additionalIncome || 0) > 0) {
+      appendExtraPdfRow('Доп. доход за год', incomeData.additionalIncome || 0);
+    }
+
+    const totalRow = document.createElement('tr');
+    totalRow.style.borderTop = `2px solid ${borderColor}`;
+    totalRow.style.fontWeight = '900';
+    totalRow.innerHTML = `
+      <td style="padding: 14px 8px 12px 0;">ИТОГО</td>
+      <td style="padding: 14px 8px 12px 8px;"></td>
+      <td style="padding: 14px 8px 12px 8px;">${escapeHtml(formatCurrency(totalBase).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+      <td style="padding: 14px 8px 12px 8px;">${escapeHtml(formatCurrency(totalBonus).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+      <td style="padding: 14px 8px 12px 8px;">${escapeHtml(formatCurrency(incomeData.totals?.totalGross || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+      <td style="padding: 14px 8px 12px 8px; color: #ef4444;">${escapeHtml(formatCurrency(incomeData.totals?.progressiveTax || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+      <td style="padding: 14px 0 12px 8px; color: #3b82f6;">${escapeHtml(formatCurrency(incomeData.totals?.finalNet || 0).replace(/\s?[₽|RUB]$/i, ''))} ₽</td>
+    `;
+    tbody.appendChild(totalRow);
+
     table.appendChild(tbody);
     container.appendChild(table);
   }
@@ -451,10 +494,10 @@ export const buildExportContainer = async (elementId: string | null, summary?: a
       const row = document.createElement('tr');
       row.style.borderBottom = `1px solid ${borderColor}`;
       row.innerHTML = `
-        <td style="padding: 12px 8px 12px 0; font-weight: 700;">${d.bank}</td>
-        <td style="padding: 12px 8px; color: #14b8a6; font-weight: 800;">${d.rate}%</td>
-        <td style="padding: 12px 8px;">${format(new Date(d.startDate), 'dd.MM.yy')} - ${d.endDate ? format(new Date(d.endDate), 'dd.MM.yy') : '...'}</td>
-        <td style="padding: 12px 8px; font-weight: 700;">${d.amount.toLocaleString('ru-RU')} ${(d.currency && d.currency !== 'undefined' ? d.currency : '₽')}</td>
+        <td style="padding: 12px 8px 12px 0; font-weight: 700;">${escapeHtml(d.bank || '')}</td>
+        <td style="padding: 12px 8px; color: #14b8a6; font-weight: 800;">${escapeHtml(String(d.rate))}%</td>
+        <td style="padding: 12px 8px;">${escapeHtml(format(new Date(d.startDate), 'dd.MM.yy'))} - ${d.endDate ? escapeHtml(format(new Date(d.endDate), 'dd.MM.yy')) : '...'}</td>
+        <td style="padding: 12px 8px; font-weight: 700;">${escapeHtml(d.amount.toLocaleString('ru-RU'))} ${escapeHtml(d.currency && d.currency !== 'undefined' ? d.currency : '₽')}</td>
         <td style="padding: 12px 0 12px 8px;">${isDepositClosed(d) ? 'Закрыт' : 'Активен'}</td>
       `;
       tbody.appendChild(row);
@@ -468,7 +511,7 @@ export const buildExportContainer = async (elementId: string | null, summary?: a
 
 const yieldToFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
-export const exportToPDF = async (elementId: string | null, summary?: any, deposits?: Deposit[], incomeData?: { months: any[], totals: any }) => {
+export const exportToPDF = async (elementId: string | null, summary?: any, deposits?: Deposit[], incomeData?: IncomePdfExportData) => {
   const toastId = 'export-pdf';
   const element = elementId ? document.getElementById(elementId) : null;
   if (!element && !deposits && !incomeData) {
@@ -579,10 +622,10 @@ export const exportToPDF = async (elementId: string | null, summary?: any, depos
   }
 };
 
-export const exportToImage = async (elementId: string | null, deposits?: Deposit[], summary?: any, incomeData?: any) => {
+export const exportToImage = async (elementId: string | null, deposits?: Deposit[], summary?: any, incomeData?: IncomePdfExportData) => {
   const toastId = 'export-image';
   const element = elementId ? document.getElementById(elementId) : null;
-  if (!element && !deposits) {
+  if (!element && !deposits && !incomeData) {
     logger.error(`Element with id ${elementId} not found`);
     showToast('Ошибка: нечего экспортировать', 'error');
     return false;
@@ -643,7 +686,14 @@ export const exportToImage = async (elementId: string | null, deposits?: Deposit
 };
 
 
-export const exportFullBackup = async (data: { deposits: Deposit[], cashAssets: CashAsset[], investmentAssets: InvestmentAsset[], cryptoAssets: CryptoAsset[], years: Record<number, YearData> }) => {
+export const exportFullBackup = async (data: {
+  deposits: Deposit[];
+  cashAssets: CashAsset[];
+  investmentAssets: InvestmentAsset[];
+  cryptoAssets: CryptoAsset[];
+  years: Record<number, YearData>;
+  taxBrackets?: Record<number, TaxBracket[]>;
+}) => {
   const XLSX = await import('xlsx-js-style');
   const toastId = 'export-full-backup';
   try {
@@ -758,11 +808,10 @@ export const exportFullBackup = async (data: { deposits: Deposit[], cashAssets: 
     }
 
     // Вкладка "Доходы"
-    const yearEntries = Object.values(data.years || {});
+    const yearEntries = Object.values(data.years || {}).sort((a, b) => a.year - b.year);
     if (yearEntries.length > 0) {
       const incomeRows: Record<string, any>[] = [];
-      const monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
-      
+
       let isFirstYear = true;
 
       for (const yearData of yearEntries) {
@@ -771,122 +820,119 @@ export const exportFullBackup = async (data: { deposits: Deposit[], cashAssets: 
         }
         isFirstYear = false;
 
-        yearData.months.forEach((m, idx) => {
-          const row: Record<string, any> = {
-            'Год': yearData.year,
-            'Месяц': monthNames[idx] || '',
-            'Норма дней': m.normDays,
-            'Факт. дней': m.factDays,
-            'Оклад': m.salary
-          };
-        
-          if (yearData.v2) {
-            const v2Month = yearData.v2.months[idx];
-            if (v2Month) {
-              const mainBonus = v2Month.values?.['system_main_bonus'] || 0;
-              if (mainBonus !== 0) {
-                row['Основная премия'] = mainBonus;
-              }
-              yearData.v2.columns.forEach(col => {
-                const val = v2Month.values?.[col.id] || 0;
-                if (val !== 0) {
-                  row[col.name] = val;
-                }
-              });
-            }
-          }
-        
-          incomeRows.push(row);
+        const schedule = calculateIncomeSchedule({
+          year: yearData.year,
+          yearData,
+          taxBrackets: data.taxBrackets || {},
         });
 
-        // Итоги года
-        const quarterNames = ['I квартал', 'II квартал', 'III квартал', 'IV квартал'];
-        if (yearData.quarters) {
-          yearData.quarters.forEach((q, idx) => {
-            if (q.bonusAmount && q.bonusAmount > 0) {
-              incomeRows.push({
-                'Год': yearData.year,
-                'Месяц': quarterNames[idx],
-                'Оклад': q.bonusAmount
-              });
-            }
-          });
-        }
+        let yearBaseTotal = 0;
+        let yearBonusTotal = 0;
 
-        if (yearData.annualBonusAmount && yearData.annualBonusAmount > 0) {
+        schedule.calculatedMonths.forEach((m, idx) => {
+          yearBaseTotal = roundMoney(yearBaseTotal + m.base);
+          yearBonusTotal = roundMoney(yearBonusTotal + m.bonus);
+          incomeRows.push({
+            'Год': yearData.year,
+            'Месяц': MONTH_NAMES[idx] || '',
+            'Норма дней': m.normDays,
+            'Факт. дней': m.factDays,
+            'Оклад (Gross)': roundMoney(m.base),
+            'Премии и доплаты (Gross)': roundMoney(m.bonus),
+            'Итого (Gross)': roundMoney(m.gross),
+            'НДФЛ': roundMoney(m.tax13),
+            'На руки (Net)': roundMoney(m.net13),
+          });
+        });
+
+        if (schedule.annualBonusGross > 0) {
+          yearBonusTotal = roundMoney(yearBonusTotal + schedule.annualBonusGross);
           incomeRows.push({
             'Год': yearData.year,
             'Месяц': 'Годовая премия',
-            'Оклад': yearData.annualBonusAmount
+            'Норма дней': '',
+            'Факт. дней': '',
+            'Оклад (Gross)': '',
+            'Премии и доплаты (Gross)': roundMoney(schedule.annualBonusGross),
+            'Итого (Gross)': roundMoney(schedule.annualBonusGross),
+            'НДФЛ': roundMoney(schedule.annualBonusTax),
+            'На руки (Net)': roundMoney(schedule.annualBonusNet),
           });
         }
 
-        if (yearData.extraBonusAmount && yearData.extraBonusAmount > 0) {
+        if (schedule.extraAnnualBonusGross > 0) {
+          yearBonusTotal = roundMoney(yearBonusTotal + schedule.extraAnnualBonusGross);
           incomeRows.push({
             'Год': yearData.year,
             'Месяц': 'Доп. премия',
-            'Оклад': yearData.extraBonusAmount
+            'Норма дней': '',
+            'Факт. дней': '',
+            'Оклад (Gross)': '',
+            'Премии и доплаты (Gross)': roundMoney(schedule.extraAnnualBonusGross),
+            'Итого (Gross)': roundMoney(schedule.extraAnnualBonusGross),
+            'НДФЛ': roundMoney(schedule.extraAnnualBonusTax),
+            'На руки (Net)': roundMoney(schedule.extraAnnualBonusNet),
           });
         }
 
-        if (yearData.additionalIncome && yearData.additionalIncome > 0) {
+        if ((yearData.additionalIncome || 0) > 0) {
+          const extra = roundMoney(yearData.additionalIncome || 0);
+          yearBonusTotal = roundMoney(yearBonusTotal + extra);
           incomeRows.push({
             'Год': yearData.year,
             'Месяц': 'Доп. доход за год',
-            'Оклад': yearData.additionalIncome
+            'Норма дней': '',
+            'Факт. дней': '',
+            'Оклад (Gross)': '',
+            'Премии и доплаты (Gross)': extra,
+            'Итого (Gross)': extra,
+            'НДФЛ': '',
+            'На руки (Net)': '',
           });
         }
-        
+
         if (yearData.deductions) {
-          if (yearData.deductions.social && yearData.deductions.social > 0) {
-            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (соц.)', 'Оклад': yearData.deductions.social });
+          if ((yearData.deductions.social || 0) > 0) {
+            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (соц.)', 'Итого (Gross)': roundMoney(yearData.deductions.social || 0) });
           }
-          if (yearData.deductions.property && yearData.deductions.property > 0) {
-            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (имущ.)', 'Оклад': yearData.deductions.property });
+          if ((yearData.deductions.property || 0) > 0) {
+            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (имущ.)', 'Итого (Gross)': roundMoney(yearData.deductions.property || 0) });
           }
-          if (yearData.deductions.standard && yearData.deductions.standard > 0) {
-            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (станд.)', 'Оклад': yearData.deductions.standard });
+          if ((yearData.deductions.standard || 0) > 0) {
+            incomeRows.push({ 'Год': yearData.year, 'Месяц': 'Вычет (станд.)', 'Итого (Gross)': roundMoney(yearData.deductions.standard || 0) });
           }
         }
 
-        let v2Total = 0;
-        if (yearData.v2 && yearData.v2.months) {
-          yearData.v2.months.forEach(m => {
-            if (m && m.values) {
-              Object.values(m.values).forEach(val => {
-                if (typeof val === 'number') {
-                  v2Total += val;
-                }
-              });
-            }
-          });
-        }
-
-        const yearTotal =
-          yearData.months.reduce((sum, m) => sum + (m.salary || 0), 0) +
-          v2Total +
-          (yearData.quarters || []).reduce((sum, q) => sum + (q.bonusAmount || 0), 0) +
-          (yearData.annualBonusAmount || 0) +
-          (yearData.extraBonusAmount || 0) +
-          (yearData.additionalIncome || 0);
+        const totalGross = roundMoney(schedule.totalSalaryGross);
+        const totalTax = roundMoney(
+          calculateProgressiveTaxDetailed(
+            totalGross,
+            yearData.year,
+            data.taxBrackets,
+            schedule.totalDeductions
+          ).tax
+        );
+        const totalNet = roundMoney(totalGross - totalTax);
 
         incomeRows.push({
           'Год': yearData.year,
           'Месяц': 'ИТОГО ЗА ГОД',
           'Норма дней': '',
           'Факт. дней': '',
-          'Оклад': yearTotal
+          'Оклад (Gross)': yearBaseTotal,
+          'Премии и доплаты (Gross)': yearBonusTotal,
+          'Итого (Gross)': totalGross,
+          'НДФЛ': totalTax,
+          'На руки (Net)': totalNet,
         });
       }
 
       const sheet = XLSX.utils.json_to_sheet(incomeRows);
-      
-      // Formatting
-      // We will just format any numeric column beyond index 4 (and including index 4 which is Оклад, maybe others) as currency.
+
       const ref = sheet['!ref'];
       if (ref) {
         const range = XLSX.utils.decode_range(ref);
-        const rubCols = [];
+        const rubCols: number[] = [];
         for (let C = range.s.c; C <= range.e.c; ++C) {
           const headerCell = sheet[XLSX.utils.encode_cell({ r: 0, c: C })];
           if (headerCell && headerCell.v !== 'Год' && headerCell.v !== 'Норма дней' && headerCell.v !== 'Факт. дней' && headerCell.v !== 'Месяц') {
@@ -895,7 +941,7 @@ export const exportFullBackup = async (data: { deposits: Deposit[], cashAssets: 
         }
         applyRubFormat(XLSX, sheet, rubCols);
       }
-      
+
       sheet['!cols'] = autoFitColumns(incomeRows);
       sheet['!freeze'] = { xSplit: 0, ySplit: 1, topLeftCell: "A2", activePane: "bottomLeft", state: "frozen" } as any;
       sheet['!autofilter'] = { ref: sheet['!ref'] || 'A1:A1' };

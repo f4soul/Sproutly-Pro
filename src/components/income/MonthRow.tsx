@@ -3,6 +3,7 @@ import { TableInput } from '../ui/TableInput';
 import { CalculatedTableInput } from '../ui/CalculatedTableInput';
 import { MonthData, CalculatedMonth, MonthDataV2, IncomeColumnDef } from '../../types/index';
 import { formatCurrency } from '../../lib/taxCalculator';
+import { calculateCustomColumnAmount, calculateMonthlyMainBonus } from '../../lib/incomeCalculations';
 import { MONTH_NAMES } from '../../lib/constants';
 import { cn } from '../../lib/utils';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
@@ -37,7 +38,6 @@ export const MonthRow = React.memo(({
   mainCalcType = 'rub',
   hasAnyBonusColumn = false
 }: MonthRowProps) => {
-  const formatVal = (val: number) => <span className="tabular-nums"><PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val)}</PrivacyBlur></span>;
   const formatValNoSymbol = (val: number) => <span className="tabular-nums"><PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val).replace(/\s?[₽|RUB]$/i, '')}</PrivacyBlur></span>;
   const isProjected = (calcM as any).isProjected;
 
@@ -68,14 +68,8 @@ export const MonthRow = React.memo(({
       
       {hasAnyBonusColumn && (
         showMonthlyRow ? (() => {
-          let actualMainVal = mainBonusVal;
           const mainType = mainCalcType;
-          let baseForTooltip = calcM.salary; // Simplified base value
-          if (mainType === 'percent') {
-            actualMainVal = baseForTooltip * (mainBonusVal / 100);
-          } else if (mainType === 'coef') {
-            actualMainVal = baseForTooltip * mainBonusVal;
-          }
+          const actualMainVal = calculateMonthlyMainBonus(calcM.base, mainBonusVal, mainType, true);
 
           return (
             <td className="px-1 py-1.5 align-middle min-w-[65px] lg:min-w-[80px] group/cell relative">
@@ -94,7 +88,7 @@ export const MonthRow = React.memo(({
                   <CalculatedTableInput 
                     value={mainBonusVal} 
                     computedValue={actualMainVal} 
-                    baseAmount={baseForTooltip}
+                    baseAmount={calcM.base}
                     onChange={(v) => onValueChange(monthIndex, 'system_main_bonus', v)} 
                     type={mainType as any} 
                     label="Ежемесячная премия" 
@@ -114,16 +108,11 @@ export const MonthRow = React.memo(({
       {/* Dynamic columns */}
       {columns.map(col => {
         const val = v2Month?.values?.[col.id] || 0;
-        let amount = val;
-        // Approximation visual
-        let baseForCol = m.salary > 0 ? (m.factDays < m.normDays ? m.salary * (m.factDays / m.normDays) : m.salary) : 0;
-        if (col.type === 'percent_base') {
-           amount = baseForCol * (val / 100);
-        }
+        const amount = calculateCustomColumnAmount(calcM.base, val, col.type);
         return (
           <td key={col.id} className="px-1 py-1.5 align-middle min-w-[65px] lg:min-w-[80px] group/cell relative">
             {isPrivate ? (
-              <div className="w-full text-right px-1 py-1 text-[11px] lg:text-xs xl:text-sm tabular-nums"><PrivacyBlur isPrivate={true}>{formatCurrency(val)}</PrivacyBlur></div>
+              <div className="w-full text-right px-1 py-1 text-[11px] lg:text-xs xl:text-sm tabular-nums"><PrivacyBlur isPrivate={true}>{formatCurrency(amount)}</PrivacyBlur></div>
             ) : (
               col.type === 'rub' ? (
                 <div className="relative flex flex-col items-end justify-center w-full">
@@ -137,7 +126,7 @@ export const MonthRow = React.memo(({
                 <CalculatedTableInput 
                   value={val} 
                   computedValue={amount} 
-                  baseAmount={baseForCol}
+                  baseAmount={calcM.base}
                   onChange={(v) => onValueChange(monthIndex, col.id, v)} 
                   type={col.type as any} 
                   label={col.name} 
